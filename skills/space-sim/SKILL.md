@@ -53,6 +53,7 @@ Konuya göre uyarla: site arkasında cismi kenara al ve yazı tarafını boş b�
 - Renkli bulutsu, bol parıltı, mercek parlaması doldurma.
 - Bilimsel olarak bilmediğin süre, uzaklık ya da kütle yazma.
 - Sayfa arkasında tam çözünürlükte sürekli çalıştırma: yarı çözünürlükte çiz, görünmeyince durdur.
+- Ses, müzik ya da efekt ekleme; bu skill yalnız animasyon tarzını kurar.
 
 ## Bitirmeden kontrol et
 

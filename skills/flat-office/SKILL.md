@@ -53,6 +53,7 @@ Konuya göre uyarla: raporda gerçek veriyle çizilen grafik, işe alım sayfas�
 - Kontur çizme, doku ve gren ekleme.
 - Grafikte uydurma değer yazma; veri yoksa eksen rakamı koyma.
 - Karakteri küçücük ve ifadesiz bırakma.
+- Ses, müzik ya da efekt ekleme; bu skill yalnız animasyon tarzını kurar.
 
 ## Bitirmeden kontrol et
 

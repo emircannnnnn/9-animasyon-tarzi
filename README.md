@@ -4,7 +4,7 @@
 
 **[Hepsini tek zip olarak indir](https://github.com/emircannnnnn/9-animasyon-tarzi/raw/main/9-animasyon-tarzi-skill.zip)**
 
-`skills/` içindeki her klasör bir tarz. Konu sana ait: siten, uygulaman, sunumun ya da videon hangi konudaysa tarz ona giydirilir.
+`skills/` içindeki her klasör bir tarz. Konu sana ait: siten, uygulaman, sunumun ya da videon hangi konudaysa tarz ona giydirilir. Yalnız görüntü ve hareket var, ses yok.
 
 | Skill | Tarz | En çok nerede işe yarar |
 |---|---|---|

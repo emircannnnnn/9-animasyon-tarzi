@@ -53,6 +53,7 @@ Konuya göre uyarla: giriş bölümünde ekran yanar ve başlık belirir, etkinl
 - Figüre ağız, burun ya da yüz ayrıntısı çizme.
 - Her yeri parlatma; neon yalnız kenarlarda ve ışık kaynağında.
 - Uzun metni karanlık sahnenin üstüne düz koyma, altına sakin bir alan bırak.
+- Ses, müzik ya da efekt ekleme; bu skill yalnız animasyon tarzını kurar.
 
 ## Bitirmeden kontrol et
 

@@ -53,6 +53,7 @@ Konuya göre uyarla: öğrencide notlar birikir, satıcıda koliler, uygulamada 
 - Kahramanı yandan ya da küçük çizme; hep karşıda ve ortada.
 - Sahneyi değiştirip başka yere geçme.
 - Pürüzsüz düz zemin bırakma, doku şart.
+- Ses, müzik ya da efekt ekleme; bu skill yalnız animasyon tarzını kurar.
 
 ## Bitirmeden kontrol et
 

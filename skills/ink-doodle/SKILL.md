@@ -53,6 +53,7 @@ Konuya göre uyarla: hata sayfasında kaybolan karakter ve çarpılanan tabela, 
 - Pürüzsüz, hazır ikon gibi çizgi kullanma.
 - Kahramana ayrıntılı yüz, parmak ya da kıyafet kıvrımı ekleme.
 - Bir karede üçten fazla olay anlatma.
+- Ses, müzik ya da efekt ekleme; bu skill yalnız animasyon tarzını kurar.
 
 ## Bitirmeden kontrol et
 

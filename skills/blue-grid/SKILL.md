@@ -53,6 +53,7 @@ Konuya göre uyarla: kahve makinesinde su, uygulamada istek ve cevap, şirkette 
 - Çalışma sırasını uydurma; emin olmadığın parçayı etiketleme.
 - Dörtten fazla etiketi aynı anda gösterme.
 - Nesneyi düz ikon gibi bırakma, hacmi ve gölgesi olsun.
+- Ses, müzik ya da efekt ekleme; bu skill yalnız animasyon tarzını kurar.
 
 ## Bitirmeden kontrol et
 

@@ -53,6 +53,7 @@ Konuya göre uyarla: uygulamada logo ya da hediye kutusu açılır, ürün çık
 - Birden çok kahraman nesne koyma.
 - Işığı baştan verme; açılana kadar sahne sakin kalsın.
 - Yazıyı parlayan bölgenin üstüne koyma.
+- Ses, müzik ya da efekt ekleme; bu skill yalnız animasyon tarzını kurar.
 
 ## Bitirmeden kontrol et
 

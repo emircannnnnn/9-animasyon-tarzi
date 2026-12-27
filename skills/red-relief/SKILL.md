@@ -53,6 +53,7 @@ Konuya göre uyarla: kargoda depodan şehre rota, gezide duraklar, haberde yayı
 - Kıyıyı ve şehirlerin yerini gelişigüzel çizme; bildiğin enlem-boylamla yerleştir, yaklaşıksa söyle.
 - Emin olmadığın tarih, sınır ya da ölüm sayısı yazma.
 - İkinci bir parlak renk ekleme; taraflar gerekiyorsa biri kırmızı, öteki beyaz.
+- Ses, müzik ya da efekt ekleme; bu skill yalnız animasyon tarzını kurar.
 
 ## Bitirmeden kontrol et
 

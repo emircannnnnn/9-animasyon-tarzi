@@ -53,6 +53,7 @@ Konuya göre uyarla: veri merkezinde sorunlu sunucu, binada yangın çıkışı,
 - İkinci kırmızı nesne koyma.
 - Hacimleri dolu renkle kapatma, saydamlık şart.
 - Gerçek veri yoksa ölçüm gibi duran rakam yazma; örnekse "örnek" de.
+- Ses, müzik ya da efekt ekleme; bu skill yalnız animasyon tarzını kurar.
 
 ## Bitirmeden kontrol et
 
