@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MÖ 404 — Sparta</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+  #sahne{position:relative;aspect-ratio:9/16;width:min(100vw,56.25vh)}
+  #sahne canvas{position:absolute;inset:0;width:100%;height:100%}
+</style>
+</head>
+<body>
+<div id="sahne">
+  <canvas id="gl" width="1080" height="1920"></canvas>
+  <canvas id="ust" width="1080" height="1920"></canvas>
+</div>
+<script>
+'use strict';
+const W = 1080, H = 1920, SURE = 6;
+const gl = document.getElementById('gl').getContext('webgl2', {antialias:true});
+const c = document.getElementById('ust').getContext('2d');
+
+/* ---------- yardımcılar ---------- */
+const clamp = (x,a=0,b=1) => Math.max(a, Math.min(b, x));
+const lerp = (a,b,t) => a+(b-a)*t;
+const gec = (t,a,b) => clamp((t-a)/(b-a));
+const yumusak = x => x<.5 ? 4*x*x*x : 1-Math.pow(-2*x+2,3)/2;
+const E = (t,a,b) => yumusak(gec(t,a,b));
+
+/* ---------- coğrafya (boylam, enlem; yaklaşık) ---------- */
+const d = s => s.trim().split(/\s+/).map(p => p.split(',').map(Number));
+const ANAKARA = d(`
+21.78,38.31 21.73,38.25 21.55,38.16 21.38,38.21 21.30,38.05 21.14,37.93 21.13,37.84 21.30,37.76 21.30,37.65 21.45,37.60
+21.60,37.45 21.68,37.30 21.66,37.20 21.57,37.10 21.68,36.93 21.70,36.82 21.80,36.80 21.88,36.72 21.96,36.80 21.93,36.93
+22.02,37.02 22.11,37.02 22.16,36.93 22.28,36.86 22.37,36.68 22.38,36.48 22.49,36.39 22.50,36.54 22.45,36.65 22.53,36.74
+22.62,36.80 22.72,36.79 22.82,36.80 22.93,36.75 23.00,36.65 23.07,36.52 23.19,36.43 23.21,36.55 23.07,36.70 23.02,36.88
+22.95,37.03 22.82,37.20 22.73,37.38 22.70,37.55 22.79,37.57 22.93,37.48 23.10,37.43 23.15,37.31 23.25,37.29 23.40,37.38
+23.52,37.43 23.48,37.52 23.37,37.51 23.39,37.60 23.33,37.62 23.29,37.57 23.20,37.61 23.13,37.70 23.16,37.80 23.08,37.87
+23.00,37.91 23.08,37.93 23.20,37.97 23.36,37.98 23.52,38.03 23.59,37.98 23.63,37.93 23.73,37.88 23.82,37.81 24.02,37.65
+24.07,37.75 24.01,37.90 24.08,38.05 23.98,38.12 24.04,38.20 23.87,38.33 23.70,38.35 23.60,38.45 23.40,38.50 23.30,38.62
+23.00,38.75 22.75,38.85 22.55,38.87 22.80,39.00 22.95,39.15 23.10,39.25 22.95,39.35 22.80,39.55 22.60,39.90 22.60,40.50 22.90,41.50 20.20,41.50
+20.20,39.50 20.45,39.30 20.73,38.98 21.00,38.95 20.90,38.80 21.05,38.60 21.12,38.35 21.30,38.36 21.45,38.33 21.65,38.36
+21.79,38.335 21.95,38.40 22.15,38.36 22.38,38.36 22.45,38.43 22.55,38.34 22.80,38.33 22.92,38.22 23.15,38.18 23.20,38.09
+22.98,38.05 22.85,38.03 22.99,37.965 22.93,37.945 22.75,38.00 22.62,38.07 22.35,38.14 22.20,38.22 21.95,38.32`);
+const ADALAR = [
+ d(`22.85,38.90 23.25,39.02 23.45,38.90 23.60,38.72 23.75,38.65 24.12,38.66 24.22,38.45 24.40,38.20 24.58,38.02 24.55,37.95 24.40,37.99 24.22,38.18 24.08,38.34 23.80,38.40 23.62,38.49 23.38,38.63 23.08,38.82`),
+ d(`23.42,37.98 23.52,37.97 23.56,37.93 23.50,37.87 23.46,37.92 23.40,37.91`),
+ d(`23.42,37.76 23.52,37.77 23.57,37.74 23.50,37.69 23.43,37.70`),
+ d(`22.93,36.38 23.05,36.35 23.11,36.25 23.02,36.14 22.92,36.22 22.90,36.31`),
+ d(`20.62,37.90 20.85,37.82 20.99,37.72 20.83,37.64 20.79,37.73 20.63,37.83`),
+ d(`20.36,38.18 20.50,38.30 20.55,38.47 20.66,38.30 20.80,38.12 20.75,38.06 20.58,38.11 20.45,38.17`),
+ d(`23.30,37.31 23.45,37.35 23.55,37.34 23.45,37.29`),
+ d(`24.27,37.67 24.37,37.68 24.40,37.58 24.30,37.55`),
+ d(`24.37,37.46 24.46,37.42 24.45,37.30 24.38,37.34`),
+ d(`24.70,37.98 24.95,37.85 24.98,37.66 24.85,37.72 24.72,37.86`)
+];
+const KARALAR = [ANAKARA, ...ADALAR];
+/* Sparta'nın toprakları: Lakonia + Messenia (yaklaşık) */
+const SINIR = d(`21.62,37.39 21.80,37.40 21.98,37.34 22.10,37.27 22.27,37.23 22.40,37.27 22.55,37.33 22.66,37.37 22.78,37.38`);
+const TOPRAK = [...SINIR, ...d(`22.95,37.30 23.45,36.90 23.45,36.20 21.30,36.20 21.30,37.38`)];
+
+const SPARTA = [22.43,37.07], ATINA = [23.73,37.98], KORINTHOS = [22.93,37.90];
+
+/* lon/lat -> dünya */
+const X = lon => (lon-22.62)*0.8, Z = lat => -(lat-37.4);
+const B = {x0:19.8, x1:25.6, y0:35.5, y1:41.6};
+
+/* ---------- gürültü ---------- */
+function hash(x,y){ let h = Math.imul(x,374761393)+Math.imul(y,668265263)|0; h = Math.imul(h^(h>>>13),1274126177); return ((h^(h>>>16))>>>0)/4294967296; }
+function gurultu(x,y){
+  const xi=Math.floor(x), yi=Math.floor(y), u=x-xi, v=y-yi, s=u*u*(3-2*u), q=v*v*(3-2*v);
+  return lerp(lerp(hash(xi,yi),hash(xi+1,yi),s), lerp(hash(xi,yi+1),hash(xi+1,yi+1),s), q);
+}
+function sirt(x,y){ let a=.55, s=0, w=1; for(let i=0;i<5;i++){ let n=1-Math.abs(gurultu(x,y)*2-1); n*=n; s+=a*n*w; w=clamp(n*1.6); x=x*2.07+11.3; y=y*2.07+5.7; a*=.52; } return s; }
+
+/* dağ sıraları: merkez, yarıçaplar, güç */
+const DAGLAR = [[22.34,36.93,.10,.36,1.5],[22.66,37.15,.12,.34,1.0],[22.20,37.75,.45,.35,1.1],[22.65,38.53,.35,.22,1.3],[21.85,38.65,.55,.45,1.0],[21.3,39.3,.4,.8,1.2],[22.35,39.55,.3,.3,1.2],[21.9,37.45,.25,.2,.6],[23.82,38.05,.1,.1,.6],[24.0,38.6,.3,.2,.8]];
+
+const KENARLAR = [];
+KARALAR.forEach(p => p.forEach((a,i) => { const b=p[(i+1)%p.length]; KENARLAR.push([X(a[0]),Z(a[1]),X(b[0]),Z(b[1])]); }));
+function kiyiUzaklik(x,z){
+  let m = .04;
+  for(const [ax,az,bx,bz] of KENARLAR){
+    const dx=bx-ax, dz=bz-az, t=clamp(((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz));
+    const ex=x-ax-dx*t, ez=z-az-dz*t, q=ex*ex+ez*ez;
+    if(q<m) m=q;
+  }
+  return Math.sqrt(m);
+}
+const TABAN = .042;
+
+/* yükseklik ızgarası */
+const NX = 560, NZ = 650;
+const YUK = new Float32Array((NX+1)*(NZ+1));
+for(let j=0;j<=NZ;j++) for(let i=0;i<=NX;i++){
+  const lon=lerp(B.x0,B.x1,i/NX), lat=lerp(B.y1,B.y0,j/NZ), x=X(lon), z=Z(lat);
+  const kiyi = clamp((kiyiUzaklik(x,z)-.008)/.13);
+  let g = .35;
+  for(const [a,b,rx,ry,s] of DAGLAR) g += s*Math.exp(-(((lon-a)/rx)**2 + ((lat-b)/ry)**2));
+  const n = sirt(x*6.5+40, z*6.5+40);
+  YUK[j*(NX+1)+i] = TABAN + Math.pow(kiyi,.8)*Math.min(g,1.7)*(n*.135 + .006);
+}
+function yukseklik(lon,lat){
+  const fx=clamp((lon-B.x0)/(B.x1-B.x0))*NX, fz=clamp((B.y1-lat)/(B.y1-B.y0))*NZ;
+  const i=Math.min(NX-1,fx|0), j=Math.min(NZ-1,fz|0), u=fx-i, v=fz-j, k=j*(NX+1)+i;
+  return lerp(lerp(YUK[k],YUK[k+1],u), lerp(YUK[k+NX+1],YUK[k+NX+2],u), v);
+}
+
+/* ---------- kara maskesi dokusu (R: kara, G: Sparta toprağı) ---------- */
+const maske = document.createElement('canvas'); maske.width=2048; maske.height=2048;
+{
+  const m = maske.getContext('2d');
+  const yol = p => { m.beginPath(); p.forEach(([lo,la],i) => m[i?'lineTo':'moveTo']((lo-B.x0)/(B.x1-B.x0)*maske.width, (B.y1-la)/(B.y1-B.y0)*maske.height)); m.closePath(); m.fill(); };
+  m.fillStyle='#000'; m.fillRect(0,0,maske.width,maske.height);
+  m.globalCompositeOperation='lighter';
+  m.fillStyle='#f00'; KARALAR.forEach(yol);
+  m.fillStyle='#0f0'; yol(TOPRAK);
+}
+
+/* ---------- WebGL ---------- */
+function program(vs,fs){
+  const p = gl.createProgram();
+  for(const [tur,kod] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
+    const s = gl.createShader(tur); gl.shaderSource(s,'#version 300 es\nprecision highp float;\n'+kod); gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p,s);
+  }
+  gl.linkProgram(p); return p;
+}
+const karaP = program(`
+layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec3 k; /* uv, yan yüz */
+uniform mat4 M; uniform float yuks;
+out vec3 vn; out vec3 vp; out vec3 vk;
+void main(){ vp=p; vn=n; vk=k; gl_Position=M*vec4(p.x,p.y*yuks,p.z,1.); }`, `
+in vec3 vn; in vec3 vp; in vec3 vk; out vec4 o;
+uniform sampler2D T; uniform float zaman, yayil, yuks; uniform vec2 merkez;
+float h(vec2 q){ return fract(sin(dot(q,vec2(127.1,311.7)))*43758.5453); }
+float g(vec2 q){ vec2 i=floor(q), f=fract(q); f=f*f*(3.-2.*f);
+  return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
+void main(){
+  vec4 m = texture(T,vk.xy);
+  bool yan = vk.z>.5;
+  if(!yan && m.r<.5) discard;
+  vec3 n = normalize(vec3(vn.x*yuks, vn.y, vn.z*yuks));
+  vec3 L = normalize(vec3(-.85,.48,-.22));
+  float isik = max(dot(n,L),0.);
+  float doku = g(vp.xz*55.)*.6 + g(vp.xz*140.)*.4;
+  vec3 renk = vec3(.115,.118,.126)*(.75+.5*doku);
+  renk *= .42 + 1.75*isik;
+  renk += vec3(.10,.105,.12)*smoothstep(.07,.2,vp.y)*(.4+isik);
+  /* kırmızının yayılışı */
+  float uz = length(vp.xz-merkez) + (g(vp.xz*9.)-.5)*.22 + (g(vp.xz*31.)-.5)*.06;
+  float ic = smoothstep(.45,.55,m.g) * (1.-smoothstep(yayil-.02,yayil,uz)) * step(.001,yayil);
+  float nabiz = .93+.07*sin(zaman*4.2-uz*9.);
+  vec3 kirmizi = vec3(.62,.035,.045)*(.38+.95*isik+.18*doku)*nabiz + vec3(.10,0,0)*smoothstep(.07,.2,vp.y);
+  renk = mix(renk,kirmizi,ic);
+  float onCephe = smoothstep(yayil-.09,yayil-.005,uz)*ic*(1.-smoothstep(1.3,1.55,yayil));
+  renk += vec3(.9,.22,.12)*onCephe;
+  if(yan) renk = mix(vec3(.035,.036,.042), vec3(.2,.012,.016), ic) * (.6+isik);
+  o = vec4(renk,1.);
+}`);
+const denizP = program(`
+layout(location=0) in vec2 p; uniform mat4 M; out vec2 v;
+void main(){ v=p; gl_Position=M*vec4(p.x,0.,p.y,1.); }`, `
+in vec2 v; out vec4 o; uniform float zaman;
+float cizgi(float a){ float f=abs(fract(a-.5)-.5)/fwidth(a); return 1.-clamp(f-.2,0.,1.); }
+void main(){
+  float iz = max(cizgi(v.x/.24), cizgi(v.y/.24));
+  float dalga = .72+.28*sin(v.x*2.1+v.y*3.3-zaman*2.0943951);
+  float sol = 1.-smoothstep(2.5,6.,length(v));
+  o = vec4(vec3(.004,.004,.006) + vec3(.105,.11,.122)*iz*dalga*sol, 1.);
+}`);
+
+function vao(veriler, dizin){
+  const v = gl.createVertexArray(); gl.bindVertexArray(v);
+  veriler.forEach(([veri,boy],i) => { gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER,veri,gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i,boy,gl.FLOAT,false,0,0); });
+  if(dizin){ gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,dizin,gl.STATIC_DRAW); }
+  return v;
+}
+/* arazi */
+const adet=(NX+1)*(NZ+1), P=new Float32Array(adet*3), N=new Float32Array(adet*3), K=new Float32Array(adet*3);
+const adimX=(X(B.x1)-X(B.x0))/NX, adimZ=(Z(B.y0)-Z(B.y1))/NZ;
+for(let j=0;j<=NZ;j++) for(let i=0;i<=NX;i++){
+  const k=j*(NX+1)+i;
+  P.set([X(lerp(B.x0,B.x1,i/NX)), YUK[k], Z(lerp(B.y1,B.y0,j/NZ))], k*3);
+  const hx=(YUK[j*(NX+1)+Math.min(NX,i+1)]-YUK[j*(NX+1)+Math.max(0,i-1)])/(2*adimX);
+  const hz=(YUK[Math.min(NZ,j+1)*(NX+1)+i]-YUK[Math.max(0,j-1)*(NX+1)+i])/(2*adimZ);
+  const u=Math.hypot(hx,1,hz); N.set([-hx/u,1/u,-hz/u], k*3);
+  K.set([i/NX, j/NZ, 0], k*3);
+}
+const I = new Uint32Array(NX*NZ*6);
+for(let j=0,n=0;j<NZ;j++) for(let i=0;i<NX;i++){ const a=j*(NX+1)+i, b=a+NX+1; I.set([a,b,a+1,a+1,b,b+1], n); n+=6; }
+const arazi = vao([[P,3],[N,3],[K,3]], I);
+/* kıyı yarları */
+const yP=[], yN=[], yK=[];
+KARALAR.forEach(p => {
+  let alan=0; p.forEach((a,i)=>{ const b=p[(i+1)%p.length]; alan+=a[0]*b[1]-b[0]*a[1]; });
+  p.forEach((a,i) => {
+    const b=p[(i+1)%p.length];
+    let nx=b[1]-a[1], nz=(b[0]-a[0])*.8; if(alan<0){ nx=-nx; nz=-nz; }
+    const u=Math.hypot(nx,nz)||1;
+    for(let s=0;s<8;s++){
+      const k = [s/8,(s+1)/8].map(t => [lerp(a[0],b[0],t), lerp(a[1],b[1],t)]);
+      for(const [q,y] of [[0,0],[1,0],[1,TABAN],[0,0],[1,TABAN],[0,TABAN]]){
+        const [lo,la]=k[q];
+        yP.push(X(lo),y,Z(la)); yN.push(nx/u,0,nz/u); yK.push((lo-B.x0)/(B.x1-B.x0),(B.y1-la)/(B.y1-B.y0),1);
+      }
+    }
+  });
+});
+const yar = vao([[new Float32Array(yP),3],[new Float32Array(yN),3],[new Float32Array(yK),3]]);
+const deniz = vao([[new Float32Array([-8,-8,-8,8,8,-8,8,-8,-8,8,8,8]),2]]);
+
+gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,maske);
+gl.generateMipmap(gl.TEXTURE_2D);
+for(const s of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,s,gl.CLAMP_TO_EDGE);
+
+/* ---------- kamera ---------- */
+let M, yuksOlcek = 1;
+function kameraKur(t){
+  const f = t/SURE*Math.PI*2;
+  const aci = .045*Math.sin(f), egim = .98+.018*Math.cos(f);
+  const uzak = 7.55 - .22*E(t,0,SURE) ;
+  const hx=.035*Math.sin(f+1), hz=.20;
+  const goz=[hx+uzak*Math.cos(egim)*Math.sin(aci), uzak*Math.sin(egim), hz+uzak*Math.cos(egim)*Math.cos(aci)];
+  const nrm=v=>{const u=Math.hypot(...v);return v.map(a=>a/u)};
+  const capraz=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  const nok=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  const z=nrm([goz[0]-hx,goz[1],goz[2]-hz]), x=nrm(capraz([0,1,0],z)), y=capraz(z,x);
+  const V=[x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, -nok(x,goz),-nok(y,goz),-nok(z,goz),1];
+  const k=1/Math.tan(20*Math.PI/180), yakin=1, son=30;
+  const Pm=[k*H/W,0,0,0, 0,k,0,0, 0,0,(son+yakin)/(yakin-son),-1, 0,0,2*son*yakin/(yakin-son),0];
+  M=new Float32Array(16);
+  for(let s=0;s<4;s++) for(let r=0;r<4;r++) for(let n=0;n<4;n++) M[s*4+r]+=Pm[n*4+r]*V[s*4+n];
+}
+function ekran(lon,lat,ek=0){
+  const x=X(lon), z=Z(lat), y=yukseklik(lon,lat)*yuksOlcek+ek;
+  const w=M[3]*x+M[7]*y+M[11]*z+M[15];
+  return [((M[0]*x+M[4]*y+M[8]*z+M[12])/w*.5+.5)*W, (.5-(M[1]*x+M[5]*y+M[9]*z+M[13])/w*.5)*H];
+}
+
+function ciz3d(t){
+  gl.viewport(0,0,W,H); gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(denizP);
+  const u=(p,a)=>gl.getUniformLocation(p,a);
+  gl.uniformMatrix4fv(u(denizP,'M'),false,M); gl.uniform1f(u(denizP,'zaman'),t);
+  gl.bindVertexArray(deniz); gl.drawArrays(gl.TRIANGLES,0,6);
+  gl.enable(gl.DEPTH_TEST);
+  gl.useProgram(karaP);
+  gl.uniformMatrix4fv(u(karaP,'M'),false,M); gl.uniform1f(u(karaP,'zaman'),t);
+  gl.uniform1f(u(karaP,'yuks'),yuksOlcek);
+  gl.uniform1f(u(karaP,'yayil'), 1.55*E(t,2.0,3.35));
+  gl.uniform2f(u(karaP,'merkez'), X(SPARTA[0]), Z(SPARTA[1]));
+  gl.bindVertexArray(arazi); gl.drawElements(gl.TRIANGLES,I.length,gl.UNSIGNED_INT,0);
+  gl.bindVertexArray(yar); gl.drawArrays(gl.TRIANGLES,0,yP.length/3);
+}
+
+/* ---------- üst katman ---------- */
+const SERIF = 'Georgia, "Times New Roman", serif';
+const ELYAZI = '"Segoe Script", "Bradley Hand", "Comic Sans MS", cursive';
+
+function sik(liste, n=6){ const r=[]; for(let i=0;i<liste.length-1;i++) for(let s=0;s<n;s++) r.push([lerp(liste[i][0],liste[i+1][0],s/n), lerp(liste[i][1],liste[i+1][1],s/n)]); r.push(liste[liste.length-1]); return r; }
+const KIYILAR = KARALAR.map(p => sik([...p,p[0]]));
+const SINIR_S = sik(SINIR,10);
+
+function kiyiCiz(t){
+  const o = E(t,.25,1.7); if(o<=0) return;
+  c.save(); c.lineJoin='round'; c.lineCap='round';
+  const yol = new Path2D();
+  for(const p of KIYILAR){
+    const n=Math.max(2, Math.ceil(p.length*o));
+    for(let i=0;i<n;i++){ const [x,y]=ekran(p[i][0],p[i][1],.002); i?yol.lineTo(x,y):yol.moveTo(x,y); }
+  }
+  const nabiz=.8+.2*Math.sin(t*Math.PI*2/1.5);
+  c.shadowColor='#ff1822'; c.shadowBlur=16*nabiz;
+  c.strokeStyle='rgba(255,38,48,.85)'; c.lineWidth=2.6; c.stroke(yol);
+  c.restore();
+}
+function sinirCiz(t){
+  const o=E(t,1.0,1.9); if(o<=0) return;
+  c.save(); c.strokeStyle='#fff'; c.lineWidth=4.5; c.lineCap='round';
+  c.setLineDash([14,13]); c.lineDashOffset=-t*27; /* 6 sn'de tam tur */
+  c.shadowColor='#000'; c.shadowBlur=6;
+  c.beginPath();
+  const n=Math.ceil(SINIR_S.length*o);
+  for(let i=0;i<n;i++){ const [x,y]=ekran(...SINIR_S[i],.008); i?c.lineTo(x,y):c.moveTo(x,y); }
+  c.stroke(); c.restore();
+}
+
+/* elle yazılıyormuş gibi soldan sağa açılan yazı */
+function yazi(metin,x,y,boy,o,{font=ELYAZI,renk='#fff',hiza='center',egim=0,aralik=0,kalin=''}={}){
+  if(o<=0) return;
+  c.save(); c.translate(x,y); c.rotate(egim);
+  c.font=`${kalin} ${boy}px ${font}`; c.letterSpacing=aralik+'px';
+  const g=c.measureText(metin).width;
+  const sol = hiza==='center'?-g/2: hiza==='right'?-g:0;
+  c.beginPath(); c.rect(sol-20,-boy*1.2,(g+40)*o,boy*1.9); c.clip();
+  c.textAlign='left'; c.textBaseline='middle';
+  c.lineJoin='round'; c.lineWidth=boy*.14; c.strokeStyle='rgba(0,0,0,.75)';
+  c.strokeText(metin,sol,0);
+  c.fillStyle=renk; c.fillText(metin,sol,0);
+  c.restore();
+}
+function sehir(konum,t,bas,renk,r){
+  const o=E(t,bas,bas+.4); if(o<=0) return;
+  const [x,y]=ekran(...konum,.01);
+  c.save();
+  const dalga=(t*1.0)%1;
+  c.strokeStyle=renk; c.globalAlpha=(1-dalga)*o; c.lineWidth=3;
+  c.beginPath(); c.arc(x,y,r+dalga*28,0,7); c.stroke();
+  c.globalAlpha=1; c.fillStyle=renk; c.shadowColor='#000'; c.shadowBlur=8;
+  c.beginPath(); c.arc(x,y,r*o,0,7); c.fill();
+  c.lineWidth=3; c.strokeStyle='#111'; c.stroke();
+  c.restore();
+}
+
+function adlar(t){
+  const sal = k => Math.sin(t*Math.PI/3+k)*3;
+  const [ix,iy]=ekran(21.3,36.47), [ex,ey]=ekran(23.86,37.08);
+  yazi('İon Denizi', Math.max(190,ix)+sal(1), iy+20, 34, E(t,.9,1.7), {font:SERIF,kalin:'italic',renk:'#7d828c',aralik:3});
+  yazi('Ege Denizi', Math.min(890,ex)+sal(2), ey, 34, E(t,1.0,1.8), {font:SERIF,kalin:'italic',renk:'#7d828c',aralik:3});
+
+  const [lx,ly]=ekran(22.34,36.66);
+  yazi('Lakedaimon', lx+sal(0), ly+14, 76, E(t,1.1,2.0), {egim:-.07});
+  const [mx,my]=ekran(21.93,37.15);
+  yazi('Messenia', mx, my+sal(3), 32, E(t,1.35,1.95), {egim:-.05});
+
+  sehir(SPARTA,t,.9,'#fff',11);
+  const [sx,sy]=ekran(...SPARTA);
+  yazi('Sparta', sx+22, sy+sal(4)*.5, 42, E(t,1.2,1.8), {hiza:'left'});
+
+  sehir(KORINTHOS,t,1.2,'#cfd2d8',7);
+  const [kx,ky]=ekran(...KORINTHOS);
+  yazi('Korinthos', kx-6, ky-52+sal(5)*.5, 31, E(t,1.35,1.95));
+
+  sehir(ATINA,t,1.3,t>4.05?'#ff3b42':'#fff',11);
+  const [ax,ay]=ekran(...ATINA);
+  yazi('Atina', ax+12, ay-52+sal(6)*.5, 46, E(t,1.45,2.0));
+}
+
+/* Sparta -> Atina yolu (temsili) */
+const DURAK = [SPARTA,[22.38,37.27],[22.42,37.50],[22.55,37.72],[22.78,37.85],KORINTHOS,[23.04,37.925],[23.33,38.03],[23.54,38.07],ATINA];
+const YOL = [];
+for(let i=0;i<DURAK.length-1;i++){
+  const a=DURAK[Math.max(0,i-1)], b=DURAK[i], cc=DURAK[i+1], e=DURAK[Math.min(DURAK.length-1,i+2)];
+  for(let s=0;s<14;s++){ const u=s/14;
+    YOL.push([0,1].map(k => .5*(2*b[k]+(cc[k]-a[k])*u+(2*a[k]-5*b[k]+4*cc[k]-e[k])*u*u+(3*b[k]-a[k]-3*cc[k]+e[k])*u*u*u)));
+  }
+}
+YOL.push(ATINA);
+function yolCiz(t){
+  const o=E(t,3.15,4.15); if(o<=0) return;
+  const tum=YOL.map(p => ekran(...p,.014));
+  const u=(tum.length-1)*o, i=Math.floor(u), f=u-i;
+  const nok=tum.slice(0,i+1);
+  if(i<tum.length-1) nok.push([lerp(tum[i][0],tum[i+1][0],f), lerp(tum[i][1],tum[i+1][1],f)]);
+  const yol=new Path2D(); nok.forEach(([x,y],k)=>k?yol.lineTo(x,y):yol.moveTo(x,y));
+  c.save(); c.lineCap='round'; c.lineJoin='round';
+  c.strokeStyle='rgba(0,0,0,.7)'; c.lineWidth=17; c.stroke(yol);
+  c.shadowColor='#ff1020'; c.shadowBlur=28+8*Math.sin(t*5);
+  c.strokeStyle='#ff2632'; c.lineWidth=10; c.stroke(yol);
+  c.shadowBlur=8; c.strokeStyle='#ffc9b8'; c.lineWidth=3; c.stroke(yol);
+  /* yol boyunca akan ışıklar */
+  c.fillStyle='#fff';
+  for(let k=0;k<4;k++){
+    const q=((t*.55+k/4)%1)*(nok.length-1), j=Math.floor(q);
+    const a=nok[j], b=nok[Math.min(nok.length-1,j+1)];
+    c.beginPath(); c.arc(lerp(a[0],b[0],q-j), lerp(a[1],b[1],q-j), 4.5, 0, 7); c.fill();
+  }
+  if(o<1){ const [x,y]=nok[nok.length-1]; c.shadowBlur=30; c.beginPath(); c.arc(x,y,10,0,7); c.fill(); }
+  c.restore();
+  const v=gec(t,4.1,4.75);
+  if(v>0 && v<1){ const [x,y]=tum[tum.length-1]; c.save(); c.strokeStyle=`rgba(255,60,60,${1-v})`; c.lineWidth=9*(1-v)+1; c.beginPath(); c.arc(x,y,15+120*(1-(1-v)**3),0,7); c.stroke(); c.restore(); }
+}
+
+/* ---------- eski kart ---------- */
+const KW=620, KH=500;
+const kart=document.createElement('canvas'); kart.width=KW; kart.height=KH;
+{
+  const k=kart.getContext('2d');
+  const kenar=new Path2D();
+  const n=[[0,0,KW,0],[KW,0,KW,KH],[KW,KH,0,KH],[0,KH,0,0]];
+  let s=0; n.forEach(([ax,ay,bx,by],e)=>{ for(let i=0;i<30;i++){ const u=i/30, p=6+hash(i,e+9)*9; let x=lerp(ax,bx,u), y=lerp(ay,by,u); x+= x<1?p: x>KW-1?-p:0; y+= y<1?p: y>KH-1?-p:0; s++?kenar.lineTo(x,y):kenar.moveTo(x,y); } });
+  kenar.closePath();
+  k.save(); k.clip(kenar);
+  k.fillStyle='#e9dcb8'; k.fillRect(0,0,KW,KH);
+  for(let i=0;i<9000;i++){ k.fillStyle=`rgba(${hash(i,1)<.5?'90,60,20':'255,250,225'},${.05+hash(i,2)*.1})`; k.fillRect(hash(i,3)*KW,hash(i,4)*KH,1+hash(i,5)*2.5,1+hash(i,6)*2); }
+  const gr=k.createRadialGradient(KW/2,KH/2,120,KW/2,KH/2,420);
+  gr.addColorStop(0,'rgba(120,80,30,0)'); gr.addColorStop(1,'rgba(105,65,20,.6)');
+  k.fillStyle=gr; k.fillRect(0,0,KW,KH);
+  k.restore();
+  k.strokeStyle='#6d4c2a'; k.lineWidth=3; k.strokeRect(28,28,KW-56,KH-56); k.lineWidth=1.2; k.strokeRect(37,37,KW-74,KH-74);
+  /* amblem: lambda işaretli kalkan */
+  const cx=KW/2, cy=142;
+  const daire=(r,renk)=>{ k.fillStyle=renk; k.beginPath(); k.arc(cx,cy,r,0,7); k.fill(); };
+  daire(84,'#4a2f18'); daire(78,'#b08344'); daire(62,'#8f1a18');
+  for(let i=0;i<16;i++){ const a=i/16*Math.PI*2; k.fillStyle='#4a2f18'; k.beginPath(); k.arc(cx+70*Math.cos(a),cy+70*Math.sin(a),3.5,0,7); k.fill(); }
+  k.strokeStyle='#f0dfae'; k.lineWidth=15; k.lineJoin='miter'; k.lineCap='butt';
+  k.beginPath(); k.moveTo(cx-34,cy+38); k.lineTo(cx,cy-40); k.lineTo(cx+34,cy+38); k.stroke();
+  k.textAlign='center'; k.textBaseline='middle';
+  k.fillStyle='#2e1c0e'; k.font=`bold 104px ${SERIF}`; k.fillText('MÖ 404',cx,300,500);
+  k.strokeStyle='#8f1a18'; k.lineWidth=3; k.beginPath(); k.moveTo(130,365); k.lineTo(KW-130,365); k.stroke();
+  k.font=`40px ${SERIF}`; k.fillText('Peloponnesos Savaşı',cx,405,500);
+  k.fillStyle='#8f1a18'; k.font=`italic bold 40px ${SERIF}`; k.fillText('sona erdi',cx,452,500);
+}
+function kartCiz(t){
+  const u=gec(t,2.55,3.25); if(u<=0) return;
+  const dus=u*u, carp=gec(t,3.25,3.75);
+  const sek=Math.sin(carp*Math.PI*3)*(1-carp)*16;
+  const f=t*Math.PI*2/3;
+  const x=540+lerp(150,0,yumusak(u))+Math.sin(f)*3;
+  const y=1488+lerp(-820,0,dus)-Math.abs(sek)+Math.cos(f)*4;
+  const olcek=lerp(1.45,1,dus);
+  const aci=lerp(.38,-.045,yumusak(u))+Math.sin(f+1)*.006;
+  c.save();
+  c.globalAlpha=clamp(u*4);
+  c.translate(x,y); c.rotate(aci); c.scale(olcek,olcek*(1-.12*Math.sin(u*Math.PI)));
+  c.shadowColor='rgba(0,0,0,.85)'; c.shadowBlur=lerp(90,30,dus); c.shadowOffsetY=lerp(90,20,dus);
+  c.drawImage(kart,-KW/2,-KH/2);
+  c.restore();
+  if(carp>0&&carp<1){ c.save(); c.strokeStyle=`rgba(233,220,184,${.5*(1-carp)})`; c.lineWidth=3; const b=60*(1-(1-carp)**3); c.translate(540,1488); c.rotate(-.045); c.strokeRect(-KW/2-b,-KH/2-b,KW+2*b,KH+2*b); c.restore(); }
+}
+
+function baslik(t){
+  const gr=c.createLinearGradient(0,0,0,520);
+  gr.addColorStop(0,'rgba(0,0,0,.95)'); gr.addColorStop(.6,'rgba(0,0,0,.75)'); gr.addColorStop(1,'rgba(0,0,0,0)');
+  c.fillStyle=gr; c.fillRect(0,0,W,520);
+  const o=E(t,.1,.9);
+  c.save(); c.globalAlpha=o; c.textAlign='center'; c.textBaseline='alphabetic';
+  c.font=`bold 190px ${SERIF}`; c.letterSpacing=lerp(34,12,o)+Math.sin(t*Math.PI/3)*1.5+'px';
+  c.fillStyle='#fff'; c.shadowColor='rgba(255,25,35,.7)'; c.shadowBlur=26+8*Math.sin(t*Math.PI);
+  c.fillText('SPARTA', 546, lerp(230,260,o), 880);
+  c.restore();
+  const cz=E(t,.6,1.4);
+  c.fillStyle='#e0222c'; c.fillRect(540-230*cz,298,460*cz,5);
+  const a=E(t,3.85,4.45);
+  if(a>0){ c.save(); c.globalAlpha=a; c.textAlign='center'; c.font=`bold 62px ${SERIF}`; c.letterSpacing='3px';
+    c.fillStyle='#ff4a50'; c.shadowColor='#000'; c.shadowBlur=10;
+    c.fillText('ATİNA TESLİM OLDU', 540, lerp(410,385,a)+Math.sin(t*2.6)*2, 900); c.restore(); }
+}
+
+/* ---------- döngü ---------- */
+const sabit = location.hash.match(/t=([\d.]+)/);
+let bas;
+function kare(z){
+  bas ??= z;
+  const t = sabit ? +sabit[1] : ((z-bas)/1000)%SURE;
+  yuksOlcek = .08+.92*E(t,0,1.5) + .012*Math.sin(t*Math.PI*2/3);
+  kameraKur(t);
+  ciz3d(t);
+  c.clearRect(0,0,W,H);
+  kiyiCiz(t); sinirCiz(t); yolCiz(t); adlar(t); kartCiz(t); baslik(t);
+  const karart = Math.max(1-E(t,0,.35), E(t,5.75,6));
+  if(karart>0){ c.fillStyle=`rgba(0,0,0,${karart})`; c.fillRect(0,0,W,H); }
+  requestAnimationFrame(kare);
+}
+requestAnimationFrame(kare);
+</script>
+</body>
+</html>

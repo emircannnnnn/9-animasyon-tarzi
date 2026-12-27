@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telefondan Önce</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920" aria-label="Telefondan önce: uçurtma uçuran çöp adamın hikâyesi"></canvas>
+<script>
+const W = 1080, H = 1920, DONGU = 6;
+const INK = '#161616', KIRMIZI = '#e3242b';
+const FONT = '"Comic Sans MS", "Segoe Print", "Chalkboard SE", cursive';
+const cv = document.getElementById('c');
+const g = cv.getContext('2d');
+
+function sigdir() {
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  cv.style.width = W * s + 'px';
+  cv.style.height = H * s + 'px';
+}
+addEventListener('resize', sigdir);
+sigdir();
+
+/* ---------- yardımcılar ---------- */
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ara = (t, a, b) => clamp((t - a) / (b - a));
+const yumusak = k => k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+const firla = k => { const c = 1.9; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2); };
+const rast = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+
+/* Titreme: saniyede 8 kez değişen tohum */
+let kare = 0, sira = 0;
+const oynat = (amp = 3) => (rast(kare * 91.7 + (sira++) * 13.3) - .5) * 2 * amp;
+
+/* Noktaları ara parçalara bölüp titreterek yol çizer */
+function yol(pts, kapali, amp = 3) {
+  const p = kapali ? pts.concat([pts[0]]) : pts;
+  g.beginPath();
+  g.moveTo(p[0][0] + oynat(amp), p[0][1] + oynat(amp));
+  for (let i = 1; i < p.length; i++) {
+    const [x0, y0] = p[i - 1], [x1, y1] = p[i];
+    const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 60));
+    for (let j = 1; j <= n; j++)
+      g.lineTo(lerp(x0, x1, j / n) + oynat(amp), lerp(y0, y1, j / n) + oynat(amp));
+  }
+  if (kapali) g.closePath();
+}
+function sekil(pts, dolgu, kalin = 9, kapali = true, amp = 3) {
+  yol(pts, kapali, amp);
+  if (dolgu) { g.fillStyle = dolgu; g.fill(); }
+  if (kalin) { g.lineWidth = kalin; g.strokeStyle = INK; g.stroke(); }
+}
+function cizgi(pts, kalin = 9, renk = INK, amp = 3) {
+  yol(pts, false, amp);
+  g.lineWidth = kalin; g.strokeStyle = renk; g.stroke();
+}
+function oval(x, y, rx, ry, n = 28) {
+  return Array.from({ length: n }, (_, i) => {
+    const a = i / n * Math.PI * 2;
+    return [x + Math.cos(a) * rx, y + Math.sin(a) * ry];
+  });
+}
+function kutu(x, y, w, h, r) {
+  const p = [];
+  [[x + w - r, y + r, -90], [x + w - r, y + h - r, 0], [x + r, y + h - r, 90], [x + r, y + r, 180]]
+    .forEach(([cx, cy, bas]) => {
+      for (let i = 0; i <= 5; i++) {
+        const a = (bas + i * 18) * Math.PI / 180;
+        p.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+      }
+    });
+  return p;
+}
+function yazi(metin, x, y, boy, enCok, renk = INK) {
+  do { g.font = `bold ${boy}px ${FONT}`; boy -= 2; } while (g.measureText(metin).width > enCok && boy > 20);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = renk; g.fillText(metin, x, y);
+}
+/* (x, y) çevresinde büyüterek / döndürerek çizer */
+function donusum(x, y, sx, sy, aci, ciz) {
+  if (sx <= .001 || sy <= .001) return;
+  g.save();
+  g.translate(x, y); g.rotate(aci); g.scale(sx, sy); g.translate(-x, -y);
+  ciz();
+  g.restore();
+}
+
+/* Rüzgâr şiddeti: 2. saniyede patlar, sonra diner */
+const ruzgarGucu = t => yumusak(ara(t, 1.9, 2.35)) * (1 - yumusak(ara(t, 3.0, 3.9)));
+
+/* ---------- mekân ---------- */
+function bulut(x, y, s) {
+  const p = [];
+  for (let i = 0; i < 40; i++) {
+    const a = i / 40 * Math.PI * 2, k = 1 + .16 * Math.abs(Math.sin(a * 4));
+    p.push([x + Math.cos(a) * 120 * s * k, y + Math.sin(a) * 50 * s * k]);
+  }
+  sekil(p, '#fff', 7);
+}
+function mekan(t, r) {
+  g.fillStyle = '#a9dcf5'; g.fillRect(-30, -30, W + 60, H + 60);
+
+  const kay = t / DONGU;
+  bulut(560 + Math.sin(kay * Math.PI * 2) * 60 + r * 90, 455, .9);
+  bulut(120 + Math.sin(kay * Math.PI * 2 + 2) * 40 + r * 60, 930, .65);
+
+  // kuşlar
+  for (let i = 0; i < 2; i++) {
+    const x = 640 + i * 95 + Math.sin(t * Math.PI / 3 + i) * 45;
+    const y = 590 + i * 55 + Math.sin(t * Math.PI + i * 2) * 12;
+    const k = Math.sin(t * Math.PI * 4 + i) * 13;
+    cizgi([[x - 32, y - k], [x - 14, y - 10], [x, y + 4], [x + 14, y - 10], [x + 32, y - k]], 6);
+  }
+
+  // çimen
+  sekil([[-30, 1385], [260, 1350], [620, 1378], [900, 1345], [1110, 1365], [1110, 1470], [-30, 1470]], '#8ccf5c', 8);
+}
+function agac(t, r) {
+  const k = firla(ara(t, .15, .85));
+  const egim = Math.sin(t * Math.PI) * .015 + r * (.09 + Math.sin(t * 17) * .025);
+  donusum(925, 1440, k, k, egim, () => {
+    sekil([[898, 1440], [908, 1180], [895, 990], [950, 990], [942, 1180], [958, 1440]], '#9a6236', 9);
+    const p = [];
+    for (let i = 0; i < 48; i++) {
+      const a = i / 48 * Math.PI * 2, d = 1 + .11 * Math.abs(Math.sin(a * 5));
+      p.push([915 + Math.cos(a) * 135 * d, 905 + Math.sin(a) * 165 * d]);
+    }
+    sekil(p, '#4fae4a', 10);
+    cizgi([[860, 860], [888, 838], [915, 856]], 6);
+    cizgi([[935, 960], [965, 940], [990, 958]], 6);
+  });
+}
+function zemin(t) {
+  sekil([[-30, 1455], [1110, 1455], [1110, 1630], [-30, 1630]], '#d9d5cc', 9);
+  for (let x = 120; x < W; x += 230) cizgi([[x, 1462], [x - 55, 1624]], 5);
+  sekil([[-30, 1630], [1110, 1630], [1110, 1950], [-30, 1950]], '#62666d', 9);
+  for (let x = 40; x < W; x += 300)
+    sekil([[x, 1668], [x + 140, 1668], [x + 130, 1690], [x - 10, 1690]], '#ffe069', 6);
+}
+
+/* ---------- uçurtma ---------- */
+function ucurtmaYeri(t, r) {
+  const k = yumusak(ara(t, .5, 1.8));
+  const x = lerp(150, 215, k) +Math.sin(t * Math.PI * 2 / 3) * 22 - r * 45 + r * Math.sin(t * 15) * 30;
+  const y = lerp(1180, 640, k) + Math.sin(t * Math.PI) * 24 + r * Math.cos(t * 19) * 28;
+  return { x, y, k: lerp(.2, 1, k), aci: -.25 + Math.sin(t * 2.6) * .08 + r * Math.sin(t * 13) * .28 };
+}
+function ucurtma(t, r, u, el) {
+  if (t < .5) return;
+  const ox = (el[0] + u.x) / 2 - 40 - r * 40, oy = (el[1] + u.y) / 2 + 60;
+  const ip = [];
+  for (let i = 0; i <= 10; i++) {
+    const s = i / 10, q = 1 - s;
+    ip.push([q * q * el[0] + 2 * q * s * ox + s * s * u.x, q * q * el[1] + 2 * q * s * oy + s * s * (u.y + 20 * u.k)]);
+  }
+  cizgi(ip, 4, INK, 2);
+  donusum(u.x, u.y, u.k, u.k, u.aci, () => {
+    const { x, y } = u;
+    const kuyruk = [];
+    for (let i = 0; i <= 8; i++)
+      kuyruk.push([x + Math.sin(t * 8 - i * .9) * i * 5 - i * r * 9, y + 135 + i * 27 * (1 - r * .35)]);
+    cizgi(kuyruk, 5);
+    [2, 4, 6].forEach((i, n) => {
+      const [a, b] = kuyruk[i];
+      sekil([[a - 24, b - 13], [a, b], [a - 24, b + 13]], ['#ff8a3d', '#ffd23f', '#b86bd6'][n], 5);
+      sekil([[a + 24, b - 13], [a, b], [a + 24, b + 13]], ['#ff8a3d', '#ffd23f', '#b86bd6'][n], 5);
+    });
+    sekil([[x, y - 135], [x + 100, y - 20], [x, y + 135], [x - 100, y - 20]], '#ffd23f', 10);
+    sekil([[x, y - 135], [x + 100, y - 20], [x, y - 20]], '#ff8a3d', 6);
+    sekil([[x, y - 20], [x, y + 135], [x - 100, y - 20]], '#ff8a3d', 6);
+    cizgi([[x, y - 135], [x, y + 135]], 6);
+    cizgi([[x - 100, y - 20], [x + 100, y - 20]], 6);
+  });
+}
+
+/* ---------- çöp adam ---------- */
+function adam(t, r) {
+  const gir = firla(ara(t, .25, .95));
+  const urkme = yumusak(ara(t, 2.75, 3.0)) * (1 - yumusak(ara(t, 3.75, 4.1)));
+  const sevinc = yumusak(ara(t, 3.95, 4.35));
+  const zipla = Math.abs(Math.sin((t - 4) * Math.PI * 1.5)) * 55 * sevinc * (1 - ara(t, 5.5, 6) * .5);
+  const nefes = Math.sin(t * Math.PI * 2) * 6;
+
+  const x = 390 - urkme * 35 - r * 14, taban = 1545;
+  const y = -zipla;                           // zıplama kayması
+  const kalca = [x, 1390 + y + nefes * .5];
+  const boyun = [x - r * 24, 1240 + y + nefes];
+  const kafa = [x - r * 34, 1140 + y + nefes];
+  const omuz = [boyun[0], boyun[1] + 22];
+
+  // gölge
+  g.fillStyle = 'rgba(0,0,0,.18)';
+  g.beginPath(); g.ellipse(x, taban + 6, 120 - zipla * .7, 18, 0, 0, 7); g.fill();
+
+  const solEl = [omuz[0] - 118 - r * 16, omuz[1] + 12 - r * 20 + Math.sin(t * Math.PI * 2) * 9];
+  // sağ el: sakin, rüzgârda başını korur, sonunda el sallar
+  const sagEl = [
+    lerp(omuz[0] + 105, omuz[0] + 165 + Math.sin(t * 14) * 28, sevinc) - urkme * 10,
+    lerp(omuz[1] + 105, omuz[1] - 95, sevinc) - urkme * 75
+  ];
+
+  donusum(x, taban, gir, gir, 0, () => {
+    const diz = zipla * .25;
+    cizgi([kalca, [x - 45 - diz, 1470 + y], [x - 70, taban + y]], 14);
+    cizgi([kalca, [x + 45 + diz, 1470 + y], [x + 70, taban + y]], 14);
+    cizgi([[x - 70, taban + y], [x - 108, taban + y + 2]], 14);
+    cizgi([[x + 70, taban + y], [x + 108, taban + y + 2]], 14);
+    cizgi([boyun, kalca], 14);
+    cizgi([omuz, [omuz[0] - 70, omuz[1] + 50], solEl], 13);
+    cizgi([omuz, [(omuz[0] + sagEl[0]) / 2 + 30, (omuz[1] + sagEl[1]) / 2 + 32], sagEl], 13);
+    sekil(oval(solEl[0], solEl[1], 17, 17, 10), '#fff', 7);
+    sekil(oval(sagEl[0], sagEl[1], 17, 17, 10), '#fff', 7);
+    kafaCiz(t, r, kafa, urkme, sevinc);
+  });
+  return solEl;
+}
+function kafaCiz(t, r, [x, y], urkme, sevinc) {
+  const R = 105;
+  // saç
+  for (let i = 0; i < 11; i++) {
+    const a = -Math.PI * .88 + i * Math.PI * .076;
+    const bx = x + Math.cos(a) * R * .93, by = y + Math.sin(a) * R * .93;
+    const uz = 38 + rast(i + 5) * 34;
+    const sal = -r * (70 + Math.sin(t * 22 + i) * 18) + Math.sin(t * 3 + i) * 5;
+    cizgi([[bx, by], [bx + Math.cos(a) * uz * .7 + sal * .4 + 10, by + Math.sin(a) * uz * .7],
+           [bx + Math.cos(a) * uz + sal, by + Math.sin(a) * uz + 8]], 9);
+  }
+  sekil(oval(x, y, R, R, 32), '#fff', 12);
+
+  // bakış: uçurtmaya (sol üst), telefona (sağ), sonunda yine uçurtmaya
+  const telefona = yumusak(ara(t, 2.65, 2.9)) * (1 - sevinc);
+  const bx = lerp(-16, 22, telefona), by = lerp(-10, 8, telefona);
+  const gozY = y - 12 + by, sol = x - 34 + bx, sag = x + 34 + bx;
+  const kirp = (t % 2.3) > 2.18;
+
+  if (sevinc > .5) {                              // gülen gözler
+    for (const gx of [sol, sag]) cizgi([[gx - 18, gozY + 6], [gx, gozY - 12], [gx + 18, gozY + 6]], 9, INK, 2);
+  } else {
+    const n = urkme > .5 ? 16 : 11;
+    for (const gx of [sol, sag]) {
+      if (urkme > .5) {
+        sekil(oval(gx, gozY, 23, 27, 14), '#fff', 6, true, 2);
+        sekil(oval(gx + 4, gozY + 2, 9, 9, 8), INK, 0, true, 1);
+      } else sekil(oval(gx, gozY, n, kirp ? 2 : n + 2, 10), INK, 4, true, 1);
+    }
+  }
+  // kaşlar
+  const kalk = urkme * 22;
+  if (sevinc < .5) {
+    cizgi([[sol - 24, gozY - 34 - kalk], [sol + 16, gozY - 40 - kalk - r * 10]], 8, INK, 2);
+    cizgi([[sag - 16, gozY - 40 - kalk - r * 10], [sag + 24, gozY - 34 - kalk]], 8, INK, 2);
+  }
+  // ağız
+  const ax = x + bx, ay = y + 42 + by * .5;
+  if (sevinc > .5) {
+    const p = [[ax - 50, ay - 12], [ax + 50, ay - 12]];
+    for (let i = 1; i < 10; i++) { const a = i / 10 * Math.PI; p.push([ax + Math.cos(a) * 50, ay - 12 + Math.sin(a) * 50]); }
+    sekil(p, '#7a1f26', 8, true, 2);
+    sekil(oval(ax, ay + 24, 24, 10, 10), '#ff7d8a', 0, true, 1);
+  } else if (urkme > .5 || r > .5) {
+    sekil(oval(ax, ay + 6, 21, 27 + Math.sin(t * 20) * 3, 14), '#7a1f26', 8, true, 2);
+  } else {
+    cizgi([[ax - 36, ay - 6], [ax - 16, ay + 13], [ax + 8, ay + 17], [ax + 36, ay - 4]], 9, INK, 2);
+  }
+  // yanaklar
+  if (sevinc > .5) {
+    g.fillStyle = 'rgba(255,110,120,.5)';
+    for (const s of [-1, 1]) { g.beginPath(); g.ellipse(x + s * 70, y + 26, 18, 12, 0, 0, 7); g.fill(); }
+  }
+}
+
+/* ---------- rüzgâr ---------- */
+function ruzgar(t, r) {
+  if (t < 1.9 || t > 4.1) return;
+  g.save();
+  g.globalAlpha = r;
+  for (let i = 0; i < 16; i++) {                   // hız çizgileri
+    const uz = 150 + rast(i + 40) * 220;
+    const x = W + 100 - (((t - 1.9) * (1500 + rast(i) * 900) + rast(i + 9) * 1600) % 1700);
+    const y = 420 + i * 78 + rast(i + 3) * 40;
+    cizgi([[x, y], [x + uz * .5, y - 8], [x + uz, y]], 7, '#fff', 4);
+  }
+  g.restore();
+
+  for (let i = 0; i < 26; i++) {                   // kağıt ve yapraklar
+    const s = t - 2.0 - rast(i + 70) * .7;
+    if (s < 0) continue;
+    const x = W + 100 - s * (900 + rast(i + 11) * 700);
+    if (x < -100) continue;
+    const y = 450 + rast(i + 23) * 1100 + Math.sin(s * 7 + i) * 90 - s * 80;
+    donusum(x, y, 1, .45 + .55 * Math.abs(Math.sin(s * 9 + i)), s * (6 + rast(i) * 6), () => {
+      if (i % 2) {
+        sekil([[x - 34, y - 42], [x + 34, y - 38], [x + 30, y + 42], [x - 36, y + 36]], '#fff', 6);
+        cizgi([[x - 18, y - 14], [x + 18, y - 12]], 4);
+        cizgi([[x - 18, y + 8], [x + 14, y + 10]], 4);
+      } else {
+        sekil([[x - 36, y], [x - 12, y - 22], [x + 18, y - 18], [x + 38, y], [x + 14, y + 20], [x - 14, y + 20]],
+          i % 4 ? '#f29b38' : '#5cb84d', 6);
+        cizgi([[x - 46, y + 3], [x + 26, y]], 4);
+      }
+    });
+  }
+}
+
+/* ---------- telefon ve kırmızı çarpı ---------- */
+function telefon(t) {
+  if (t < 2.55) return;
+  const cx = 760, taban = 1555;
+  const gel = ara(t, 2.55, 3.3);
+  const x = lerp(1350, cx, 1 - Math.pow(1 - gel, 2));
+  const sicrama = Math.abs(Math.sin(gel * Math.PI * 2.5)) * 300 * Math.pow(1 - gel, 1.2);
+  const carpma = Math.exp(-Math.pow((t - 3.3) * 14, 2));       // yere oturunca yassılır
+  const yenik = yumusak(ara(t, 3.95, 4.45));                   // çarpıdan sonra pes eder
+  const aci = (1 - gel) * .5 + yenik * .1 + Math.sin(t * Math.PI * 2) * .018;
+  const nabiz = Math.sin(t * Math.PI * 3) * .012;
+
+  donusum(x, taban - sicrama, 1 + carpma * .16 - nabiz, 1 - carpma * .14 + nabiz, aci, () => {
+    const b = taban - sicrama;
+    sekil(kutu(x - 150, b - 540, 300, 540, 48), '#3b3f4a', 13);
+    sekil(kutu(x - 124, b - 496, 248, 440, 22), yenik > .5 ? '#c3ccd6' : '#7fe0e8', 8);
+    sekil(kutu(x - 45, b - 527, 90, 17, 8), INK, 4);
+    sekil(oval(x, b - 29, 17, 17, 12), '#fff', 5);
+    // bildirim balonları
+    [['#ff8a3d', 0], ['#ffd23f', 1], ['#b86bd6', 2]].forEach(([renk, i]) => {
+      const yy = b - 450 + i * 82 + Math.sin(t * 9 + i * 2) * 5;
+      sekil(kutu(x - 100, yy, 200, 60, 18), '#fff', 6);
+      sekil(oval(x - 68, yy + 30, 17, 17, 10), renk, 5);
+      cizgi([[x - 36, yy + 21], [x + 70, yy + 21]], 6);
+      cizgi([[x - 36, yy + 40], [x + 38, yy + 40]], 6);
+    });
+    // telefonun yüzü
+    const yz = b - 145;
+    for (const s of [-1, 1]) {
+      if (yenik > .5) {
+        cizgi([[x + s * 45 - 15, yz - 15], [x + s * 45 + 15, yz + 15]], 8);
+        cizgi([[x + s * 45 + 15, yz - 15], [x + s * 45 - 15, yz + 15]], 8);
+      } else sekil(oval(x + s * 45, yz, 13, 16, 10), INK, 4, true, 1);
+    }
+    cizgi(yenik > .5 ? [[x - 40, yz + 60], [x, yz + 40], [x + 40, yz + 60]]
+                     : [[x - 40, yz + 40], [x, yz + 62], [x + 40, yz + 40]], 8);
+  });
+
+  // çarpı: iki kalem darbesi
+  const kalem = (k, a, b) => {
+    if (k <= 0) return;
+    const p = [];
+    for (let i = 0; i <= 8; i++) {
+      const s = i / 8 * k;
+      p.push([lerp(a[0], b[0], s) + Math.sin(s * Math.PI) * 18, lerp(a[1], b[1], s)]);
+    }
+    g.save();
+    g.lineCap = 'round';
+    cizgi(p, 58, INK, 4);
+    cizgi(p, 40, KIRMIZI, 4);
+    g.restore();
+  };
+  kalem(yumusak(ara(t, 3.4, 3.68)), [585, 1040], [935, 1520]);
+  kalem(yumusak(ara(t, 3.72, 4.0)), [935, 1040], [585, 1520]);
+}
+
+/* ---------- yazılar ---------- */
+function tabela(t, r) {
+  const k = Math.min(firla(ara(t, 0, .6)), 1.03);   // kenar payı korunsun
+  const salla = Math.sin(t * Math.PI) * .008 + r * Math.sin(t * 24) * .022;
+  donusum(540, 215, k, k, salla, () => {
+    sekil(kutu(100, 90, 880, 250, 36), '#fff', 13);
+    for (const x of [140, 940]) sekil(oval(x, 130, 11, 11, 10), '#9aa0a8', 5);
+    yazi('TELEFONDAN', 540, 172, 112, 740);
+    yazi('ÖNCE', 540, 278, 112, 740);
+  });
+}
+function sonuc(t) {
+  const k = Math.min(firla(ara(t, 4.15, 4.65)), 1.03);
+  donusum(540, 1785, k, k, Math.sin(t * Math.PI * 1.5) * .012, () => {
+    sekil(kutu(90, 1715, 900, 140, 34), '#fff', 11);
+    yazi('Başımız hep yukarıdaydı.', 540, 1787, 68, 820);
+  });
+}
+
+/* ---------- döngü ---------- */
+function ciz(t) {
+  kare = Math.floor(t * 8 + 1e-6);
+  sira = 0;
+  const r = ruzgarGucu(t);
+  g.lineJoin = 'round';
+  g.lineCap = 'round';
+
+  // her katman kendi tohumunu alır: titreme saniyede tam 8 kez değişir
+  const katman = (n, f) => { sira = n * 5000; return f(); };
+
+  const sars = Math.exp(-Math.pow((t - 3.3) * 9, 2)) * 16;
+  g.save();
+  g.translate(Math.sin(t * 90) * sars, Math.cos(t * 77) * sars);
+  katman(1, () => mekan(t, r));
+  katman(2, () => agac(t, r));
+  katman(3, () => zemin(t));
+  const u = ucurtmaYeri(t, r);
+  const el = katman(4, () => adam(t, r));
+  katman(5, () => ucurtma(t, r, u, el));
+  katman(6, () => telefon(t));
+  katman(7, () => ruzgar(t, r));
+  g.restore();
+
+  katman(8, () => tabela(t, r));
+  katman(9, () => sonuc(t));
+}
+
+// Tek kare incelemek için: animasyon.html?t=3.5
+const sabit = parseFloat(new URLSearchParams(location.search).get('t'));
+let basla = null;
+function dongu(simdi) {
+  if (basla === null) basla = simdi;
+  ciz(Number.isFinite(sabit) ? sabit % DONGU : ((simdi - basla) / 1000) % DONGU);
+  requestAnimationFrame(dongu);
+}
+requestAnimationFrame(dongu);
+</script>
+</body>
+</html>

@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Turbofan nasıl çalışır?</title>
+<style>
+  html,body{margin:0;height:100%;background:#06142b;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+  canvas{display:block}
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+"use strict";
+const W = 1080, H = 1920, LOOP = 6;
+const cv = document.getElementById("c"), g = cv.getContext("2d");
+function fit(){
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  cv.style.width = W * s + "px"; cv.style.height = H * s + "px";
+}
+addEventListener("resize", fit); fit();
+
+/* ---------- yardımcılar ---------- */
+const TAU = Math.PI * 2, rad = d => d * Math.PI / 180;
+const clamp = v => Math.max(0, Math.min(1, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ease = (a, b, t) => { const k = clamp((t - a) / (b - a)); return k * k * (3 - 2 * k); };
+function curve(pts, x){              // [x, değer] noktaları arasında yumuşak geçiş
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++)
+    if (x <= pts[i][0]) return lerp(pts[i-1][1], pts[i][1], ease(pts[i-1][0], pts[i][0], x));
+  return pts[pts.length-1][1];
+}
+
+/* ---------- kamera: WebGL ve 2B çizim aynı izdüşümü kullanır ---------- */
+const D = 14, XC = 0.15;
+const cam = { yaw: 0.42, pitch: 0.17, F: 1900, cx: 540, cy: 930 };
+function view(x, y, z){
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  x -= XC;
+  const x1 = cy * x + sy * z, z1 = -sy * x + cy * z;
+  return [x1, cp * y - sp * z1, sp * y + cp * z1];
+}
+function proj(x, y, z){
+  const v = view(x, y, z), w = D - v[2];
+  return [cam.cx + cam.F * v[0] / w, cam.cy - cam.F * v[1] / w];
+}
+const polar = (x, r, a) => proj(x, r * Math.cos(a), r * Math.sin(a));   // a: +y'den +z'ye
+
+/* ---------- WebGL ---------- */
+const glc = document.createElement("canvas"); glc.width = W; glc.height = H;
+const gl = glc.getContext("webgl", { antialias: true, alpha: true, premultipliedAlpha: true });
+const VS = `
+attribute vec3 p, n;
+uniform float uSpin, uShift, uYaw, uPitch, uF;
+uniform vec2 uC;
+varying vec3 vN, vV; varying float vX;
+vec3 rx(vec3 v, float a){ return vec3(v.x, cos(a)*v.y - sin(a)*v.z, sin(a)*v.y + cos(a)*v.z); }
+vec3 cam(vec3 v){
+  float cy=cos(uYaw), sy=sin(uYaw), cp=cos(uPitch), sp=sin(uPitch);
+  vec3 a = vec3(cy*v.x + sy*v.z, v.y, -sy*v.x + cy*v.z);
+  return vec3(a.x, cp*a.y - sp*a.z, sp*a.y + cp*a.z);
+}
+void main(){
+  vec3 q = rx(p, uSpin);
+  vX = q.x;
+  q.x += uShift - ${XC.toFixed(3)};
+  vec3 v = cam(q);
+  vN = cam(rx(n, uSpin));
+  float w = ${D.toFixed(1)} - v.z;
+  vV = vec3(-v.x, -v.y, w);
+  float sx = uC.x + uF*v.x/w, sY = uC.y - uF*v.y/w;
+  float zn = ${(D-7).toFixed(1)}, zf = ${(D+7).toFixed(1)};
+  gl_Position = vec4((sx/540.0 - 1.0)*w, (1.0 - sY/960.0)*w, ((zf+zn)*w - 2.0*zf*zn)/(zf-zn), w);
+}`;
+const FS = `
+precision mediump float;
+uniform vec3 uCol; uniform float uFade, uHeat, uHot, uFlat;
+varying vec3 vN, vV; varying float vX;
+void main(){
+  vec3 n = normalize(vN), v = normalize(vV);
+  if (dot(n, v) < 0.0) n = -n;
+  vec3 L = normalize(vec3(-0.62, 0.68, 0.45));
+  float d = max(dot(n, L), 0.0);
+  float s = pow(max(dot(n, normalize(L + v)), 0.0), 36.0);
+  float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+  vec3 shade = vec3(0.13, 0.22, 0.40);
+  vec3 c = mix(shade * uCol * 1.6, uCol, d * 0.92 + 0.08) + s * 0.35 + rim * vec3(0.18, 0.4, 0.75);
+  c = mix(c, uCol, uFlat);
+  float zone = smoothstep(-0.25, 0.25, vX) * (1.0 - smoothstep(1.1, 2.3, vX));
+  float h = clamp(uHeat * uHot * zone, 0.0, 1.0);
+  c = mix(c, vec3(1.0, 0.16, 0.07) * (0.55 + 0.6*d) + vec3(0.25, 0.12, 0.0) * s, h * 0.9);
+  gl_FragColor = vec4(c * uFade, uFade);
+}`;
+function shader(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); gl.useProgram(prog);
+const U = {};
+["uSpin","uShift","uYaw","uPitch","uF","uC","uCol","uFade","uHeat","uHot","uFlat"].forEach(k => U[k] = gl.getUniformLocation(prog, k));
+const aP = gl.getAttribLocation(prog, "p"), aN = gl.getAttribLocation(prog, "n");
+gl.enableVertexAttribArray(aP); gl.enableVertexAttribArray(aN);
+
+/* ---------- geometri ---------- */
+const parts = [];
+function part(data, col, o = {}){
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  parts.push(Object.assign({ b, n: data.length / 6, col, spin: 0, from: 0, delay: 0, hot: 0, flat: 0 }, o));
+}
+function quad(out, p, n){            // 4 köşe + 4 normal
+  for (const i of [0,1,2, 0,2,3]) out.push(...p[i], ...n[i]);
+}
+const P = (x, r, a) => [x, r * Math.cos(a), r * Math.sin(a)];
+
+// Dönel kabuk. st: [x, dışR, içR]. a0..a1 arası çizilir, gerisi kesik dilimdir.
+function shell(st, a0, a1, cOut, cIn, cCut, o){
+  const xs = [];
+  for (let i = 0; i < st.length - 1; i++) for (let j = 0; j < 8; j++) xs.push(lerp(st[i][0], st[i+1][0], j/8));
+  xs.push(st[st.length-1][0]);
+  const R = (x, k) => curve(st.map(s => [s[0], s[k]]), x);
+  const seg = 72, outer = [], inner = [], cut = [], edge = [];
+  for (let k = 1; k <= 2; k++){
+    const out = k === 1 ? outer : inner;
+    for (let i = 0; i < xs.length - 1; i++){
+      const x0 = xs[i], x1 = xs[i+1];
+      const d0 = (R(x0+.04,k) - R(x0-.04,k)) / .08, d1 = (R(x1+.04,k) - R(x1-.04,k)) / .08;
+      for (let j = 0; j < seg; j++){
+        const b0 = lerp(a0, a1, j/seg), b1 = lerp(a0, a1, (j+1)/seg);
+        const nm = (d, b) => [-d, Math.cos(b), Math.sin(b)];
+        quad(out, [P(x0,R(x0,k),b0), P(x1,R(x1,k),b0), P(x1,R(x1,k),b1), P(x0,R(x0,k),b1)],
+                  [nm(d0,b0), nm(d1,b0), nm(d1,b1), nm(d0,b1)]);
+      }
+    }
+  }
+  for (const [a, s] of [[a0, -1], [a1, 1]]){
+    const n = [0, -Math.sin(a)*s, Math.cos(a)*s];
+    for (let i = 0; i < xs.length - 1; i++){
+      const x0 = xs[i], x1 = xs[i+1];
+      quad(cut, [P(x0,R(x0,1),a), P(x1,R(x1,1),a), P(x1,R(x1,2),a), P(x0,R(x0,2),a)], [n,n,n,n]);
+      for (const k of [1, 2]) tube(edge, P(x0,R(x0,k),a), P(x1,R(x1,k),a), .011);
+    }
+  }
+  for (const [x, s] of [[xs[0], -1], [xs[xs.length-1], 1]]){
+    const n = [s, 0, 0];
+    for (let j = 0; j < seg; j++){
+      const b0 = lerp(a0, a1, j/seg), b1 = lerp(a0, a1, (j+1)/seg);
+      quad(cut, [P(x,R(x,1),b0), P(x,R(x,1),b1), P(x,R(x,2),b1), P(x,R(x,2),b0)], [n,n,n,n]);
+      tube(edge, P(x,R(x,1),b0), P(x,R(x,1),b1), .009);
+    }
+    for (const a of [a0, a1]) tube(edge, P(x,R(x,1),a), P(x,R(x,2),a), .011);
+  }
+  part(outer, cOut, o); part(inner, cIn, o); part(cut, cCut, o);
+  part(edge, [.93,.98,1], Object.assign({}, o, { flat: 1 }));
+}
+function tube(out, a, b, r){         // ince kenar çizgisi
+  const d = [b[0]-a[0], b[1]-a[1], b[2]-a[2]], l = Math.hypot(...d) || 1;
+  const t = d.map(v => v / l);
+  const ref = Math.abs(t[1]) < .9 ? [0,1,0] : [1,0,0];
+  const cr = (p, q) => [p[1]*q[2]-p[2]*q[1], p[2]*q[0]-p[0]*q[2], p[0]*q[1]-p[1]*q[0]];
+  let u = cr(t, ref); const ul = Math.hypot(...u); u = u.map(v => v / ul);
+  const v = cr(t, u);
+  for (let i = 0; i < 4; i++){
+    const off = j => { const q = j * TAU / 4; return [0,1,2].map(k => u[k]*Math.cos(q) + v[k]*Math.sin(q)); };
+    const n0 = off(i), n1 = off(i+1), at = (p, n) => p.map((c, k) => c + n[k]*r);
+    quad(out, [at(a,n0), at(b,n0), at(b,n1), at(a,n1)], [n0,n0,n1,n1]);
+  }
+}
+// Dolu dönel gövde. pr: [x, r]
+function lathe(pr, col, o, seg = 40){
+  const out = [];
+  for (let i = 0; i < pr.length - 1; i++){
+    const [x0, r0] = pr[i], [x1, r1] = pr[i+1], l = Math.hypot(x1-x0, r1-r0) || 1;
+    const nx = -(r1-r0)/l, nr = (x1-x0)/l;
+    for (let j = 0; j < seg; j++){
+      const a = j/seg*TAU, b = (j+1)/seg*TAU;
+      const na = [nx, nr*Math.cos(a), nr*Math.sin(a)], nb = [nx, nr*Math.cos(b), nr*Math.sin(b)];
+      quad(out, [P(x0,r0,a), P(x1,r1,a), P(x1,r1,b), P(x0,r0,b)], [na,na,nb,nb]);
+    }
+  }
+  part(out, col, o);
+}
+// Kanat halkası: burulmalı kanatlar
+function blades(x, r0, r1, count, chord, twist0, twist1, col, o, sweep = 0){
+  const out = [], NR = 7, NC = 4;
+  for (let b = 0; b < count; b++){
+    const base = b / count * TAU;
+    const pt = (i, j) => {
+      const u = i/NR, v = j/NC - .5;
+      const r = lerp(r0, r1, u), tw = lerp(twist0, twist1, u);
+      const c = chord * (0.8 + 0.35 * Math.sin(u * Math.PI * .8));
+      const camber = (0.25 - v*v) * c * .22;
+      const ax = v * c * Math.cos(tw) - camber * Math.sin(tw);
+      const tg = v * c * Math.sin(tw) + camber * Math.cos(tw);
+      return P(x + ax + sweep*u*u, r, base + tg / r);
+    };
+    const nm = (i, j) => {
+      const a = pt(Math.min(i+1,NR), j), c = pt(Math.max(i-1,0), j), d = pt(i, Math.min(j+1,NC)), e = pt(i, Math.max(j-1,0));
+      const p = a.map((v,k) => v - c[k]), q = d.map((v,k) => v - e[k]);
+      const n = [p[1]*q[2]-p[2]*q[1], p[2]*q[0]-p[0]*q[2], p[0]*q[1]-p[1]*q[0]];
+      const l = Math.hypot(...n) || 1; return n.map(v => v / l);
+    };
+    for (let i = 0; i < NR; i++) for (let j = 0; j < NC; j++)
+      quad(out, [pt(i,j), pt(i+1,j), pt(i+1,j+1), pt(i,j+1)], [nm(i,j), nm(i+1,j), nm(i+1,j+1), nm(i,j+1)]);
+    for (let j = 0; j < NC; j++) tube(out, pt(NR,j), pt(NR,j+1), .009);
+    for (let i = 0; i < NR; i++) tube(out, pt(i,0), pt(i+1,0), .009);   // hücum kenarı
+  }
+  part(out, col, o);
+}
+
+const CUT0 = rad(142), CUT1 = rad(382);      // 22°–142° arası kesik
+// dış kabuk (motor kaportası)
+shell([[-2.45,1.60,1.54],[-2.25,1.76,1.48],[-1.6,1.83,1.50],[-.5,1.79,1.50],[.45,1.66,1.47],[1.05,1.50,1.43]],
+      CUT0, CUT1, [.93,.96,1], [.52,.70,.93], [.55,.82,1], { from: 0, delay: .55, lift: 1.3 });
+// çekirdek gövdesi
+shell([[-1.38,.99,.90],[-.95,.93,.86],[-.2,.74,.68],[.12,.90,.84],[.8,.90,.84],[1.05,.78,.72],[1.9,.97,.91],[2.45,.78,.74]],
+      CUT0 + rad(4), CUT1 - rad(2), [.74,.85,.98], [.34,.50,.76], [.62,.86,1], { from: 1.2, delay: .4, hot: .75 });
+// mil
+lathe([[-1.9,.13],[2.2,.13]], [.55,.70,.92], { spin: 1.5, delay: .15, hot: .5 }, 20);
+// burun konisi ve sarmal işaret
+lathe([[-2.45,.01],[-2.36,.13],[-2.2,.27],[-2.0,.40],[-1.84,.45],[-1.58,.45]], [.86,.92,1], { spin: 1, from: -2.2, delay: .35 });
+{
+  const s = [];
+  const sp = k => { const x = lerp(-2.4, -1.95, k); const r = curve([[-2.45,.01],[-2.36,.13],[-2.2,.27],[-2.0,.40],[-1.84,.45]], x) + .012; return P(x, r, k * TAU * 1.15); };
+  for (let i = 0; i < 40; i++) tube(s, sp(i/40), sp((i+1)/40), .022);
+  part(s, [.16,.34,.62], { spin: 1, from: -2.2, delay: .35, flat: .6 });
+}
+// fan
+blades(-1.72, .43, 1.43, 20, .46, rad(28), rad(58), [.90,.95,1], { spin: 1, from: -1.7, delay: .25 }, .06);
+// sabit yönlendirici kanatlar
+blades(-.92, .93, 1.47, 22, .2, rad(-20), rad(-24), [.46,.64,.90], { from: -.6, delay: .5 });
+// kompresör
+lathe([[-1.45,.30],[-1.32,.44],[-.2,.55],[-.1,.30]], [.50,.68,.94], { spin: 1.5, from: -.9, delay: .45 });
+for (let i = 0; i < 5; i++){
+  const x = -1.25 + i * .23, tip = curve([[-1.38,.87],[-.95,.83],[-.2,.66]], x), hub = .44 + i * .025;
+  blades(x, hub, tip, 24 + i*2, .13, rad(32), rad(48), [.70,.86,1], { spin: 1.5, from: -.9 - i*.12, delay: .45 + i*.05 });
+  if (i < 4) blades(x + .115, hub + .02, tip - .01, 26 + i*2, .09, rad(-28), rad(-36), [.34,.50,.78], { from: -.9 - i*.12, delay: .45 + i*.05 });
+}
+// yanma odası: halka biçimli alev tüpü ve yakıt memeleri
+{
+  const liner = [[.02,.56],[.14,.45],[.7,.45],[.92,.55]];
+  lathe(liner, [.72,.80,.92], { from: .5, delay: .6, hot: 1 });
+  for (let i = 0; i < 14; i++){
+    const a = i / 14 * TAU, s = [];
+    const L = [[.02,.64],[.14,.79],[.7,.79],[.92,.67]];
+    for (let j = 0; j < 3; j++) tube(s, P(L[j][0],L[j][1],a), P(L[j+1][0],L[j+1][1],a), .034);
+    tube(s, P(-.06,.86,a), P(.14,.66,a), .028);
+    for (const x of [.3,.52]) tube(s, P(x,.47,a), P(x,.77,a), .016);
+    part(s, [.86,.90,.98], { from: .5, delay: .6, hot: 1 });
+  }
+}
+// türbin
+lathe([[.95,.28],[1.08,.44],[1.9,.46],[2.02,.42]], [.60,.74,.95], { spin: 1.1, from: 1.6, delay: .3, hot: .8 });
+for (let i = 0; i < 4; i++){
+  const x = 1.13 + i * .25, tip = curve([[1.05,.70],[1.9,.89]], x);
+  blades(x, .44, tip, 26, .15, rad(-38), rad(-52), [.82,.89,.98], { spin: 1.1, from: 1.6 + i*.15, delay: .3 + i*.05, hot: .7 });
+  if (i < 3) blades(x + .125, .47, tip + .01, 24, .09, rad(30), rad(38), [.40,.55,.80], { from: 1.6 + i*.15, delay: .3 + i*.05, hot: .7 });
+}
+// egzoz konisi
+lathe([[2.02,.42],[2.3,.40],[2.65,.24],[3.0,.02]], [.80,.88,1], { from: 2.4, delay: .2 });
+
+function draw3D(t, T){
+  const boost = 9 * (Math.floor(T / LOOP) + ease(1.8, 4.6, t));
+  const spin = 1.3 * T + boost * .5;
+  const heat = ease(2.55, 3.2, t) * (1 - ease(5.55, 5.95, t)) * (.9 + .1 * Math.sin(T * TAU * 2));
+  gl.viewport(0, 0, W, H); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.uniform1f(U.uYaw, cam.yaw); gl.uniform1f(U.uPitch, cam.pitch); gl.uniform1f(U.uF, cam.F);
+  gl.uniform2f(U.uC, cam.cx, cam.cy); gl.uniform1f(U.uHeat, heat);
+  for (const p of parts){
+    const inK = ease(p.delay * .8, p.delay * .8 + 1.25, t), outK = ease(5.55, 6, t);
+    const apart = (1 - inK) + outK;
+    gl.bindBuffer(gl.ARRAY_BUFFER, p.b);
+    gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 24, 0);
+    gl.vertexAttribPointer(aN, 3, gl.FLOAT, false, 24, 12);
+    gl.uniform1f(U.uSpin, spin * p.spin);
+    gl.uniform1f(U.uShift, p.from * apart * .8 - (p.lift || 0) * apart);
+    gl.uniform3fv(U.uCol, p.col);
+    gl.uniform1f(U.uFade, ease(0, .7, inK) * (1 - outK));
+    gl.uniform1f(U.uHot, p.hot); gl.uniform1f(U.uFlat, p.flat);
+    gl.drawArrays(gl.TRIANGLES, 0, p.n);
+  }
+}
+
+/* ---------- akış çizgileri ---------- */
+const X0 = -5.6, X1 = 5.6;
+const flows = [];
+// çekirdek dışından geçen (baypas) hava
+[[34,1.22],[52,1.30],[70,1.14],[88,1.32],[106,1.16],[124,1.28],[134,1.14]].forEach((f, i) =>
+  flows.push({ a: rad(f[0]), core: false, ph: (i * .37) % 1,
+    r: [[X0, f[1]*1.28],[-2.5, f[1]],[-1.2, f[1]],[1.1, f[1]*.98],[2.4, f[1]*.86],[X1, f[1]*.92]] }));
+// çekirdekten geçen hava
+[[48,0],[72,.03],[96,-.02],[118,.02]].forEach((f, i) =>
+  flows.push({ a: rad(f[0]), core: true, ph: (i * .53 + .2) % 1,
+    r: [[X0,.95+f[1]*4],[-2.6,.76+f[1]],[-1.4,.72+f[1]],[-.2,.61+f[1]*.5],[.15,.64+f[1]],[.8,.64+f[1]],[1.05,.58+f[1]*.5],[1.9,.69+f[1]],[2.6,.60+f[1]],[3.3,.34+f[1]],[X1,.30+f[1]*3]] }));
+
+function flowColor(x, core){
+  if (!core) return "#ffa436";
+  if (x < -.1) return "#ffb23e";
+  if (x < 1.5) return "#ff3b1f";
+  return "#ff6a24";
+}
+function strokeSpan(f, xa, xb, width, alpha, color){
+  if (xb - xa < .02) return;
+  const n = Math.max(2, Math.ceil((xb - xa) / .12));
+  g.lineWidth = width; g.globalAlpha = alpha; g.strokeStyle = color;
+  g.beginPath();
+  for (let i = 0; i <= n; i++){
+    const x = lerp(xa, xb, i / n), q = polar(x, curve(f.r, x), f.a);
+    i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]);
+  }
+  g.stroke();
+}
+function drawFlows(t, T){
+  const front = lerp(X0, X1, ease(1.95, 3.7, t)), out = 1 - ease(5.45, 5.95, t);
+  if (t < 1.95 || out <= 0) return;
+  g.save(); g.lineCap = "round"; g.lineJoin = "round";
+  for (const f of flows){
+    const behind = 1 - .3 * Math.abs(Math.cos(f.a));    // yandaki çizgiler biraz sönük: derinlik hissi
+    // sönük iz (renk bölgelerine ayrılmış)
+    for (const [a, b] of [[X0,-.1],[-.1,1.5],[1.5,X1]])
+      strokeSpan(f, a, Math.min(b, front), f.core ? 5 : 4, .34 * out * behind, flowColor(a + .05, f.core));
+    // akan parlak parçalar; art arda gelen iki parça arası 2.8 birim
+    const speed = f.core ? 3.3 : 2.7;
+    for (let k = -1; k < 5; k++){
+      const head = X0 + ((T * speed + f.ph * 2.8) % 2.8) + k * 2.8;
+      for (let s = 0; s < 3; s++){
+        const a = Math.max(X0, head - 1.0 + s * .3), b = Math.min(head - .7 + s * .3, front, X1);
+        const col = flowColor((a + b) / 2, f.core);
+        g.globalCompositeOperation = "lighter";
+        strokeSpan(f, a, b, 17, .07 * (s+1) * out * behind, col);
+        g.globalCompositeOperation = "source-over";
+        strokeSpan(f, a, b, 3 + s * 2, (.3 + .33 * s) * out * behind, col);
+      }
+    }
+  }
+  g.restore();
+}
+function drawGlow(t, T){
+  const h = ease(2.55, 3.2, t) * (1 - ease(5.55, 5.95, t));
+  if (h <= 0) return;
+  g.save(); g.globalCompositeOperation = "lighter";
+  const pulse = 1 + .08 * Math.sin(T * 11) + .04 * Math.sin(T * 23);
+  for (const [x, r, a, size, al] of [[.45,.62,rad(92),175,.62],[.5,.62,rad(40),120,.4],[1.35,.6,rad(90),130,.3],[3.3,.1,0,190,.2]]){
+    const q = polar(x, r, a), s = size * pulse;
+    const gr = g.createRadialGradient(q[0], q[1], 0, q[0], q[1], s);
+    gr.addColorStop(0, `rgba(255,70,30,${al*h})`); gr.addColorStop(1, "rgba(255,30,0,0)");
+    g.fillStyle = gr; g.fillRect(q[0]-s, q[1]-s, s*2, s*2);
+  }
+  g.restore();
+}
+
+/* ---------- zemin ---------- */
+function background(t, T){
+  g.fillStyle = "#07183a"; g.fillRect(0, 0, W, H);
+  const gr = g.createRadialGradient(540, 920, 50, 540, 920, 1100);
+  gr.addColorStop(0, "#1a4c8c"); gr.addColorStop(.55, "#0d2c5c"); gr.addColorStop(1, "#061330");
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  const off = (T * 40 / LOOP) % 40;                    // ızgara yavaşça kayar
+  for (let i = -1, x = off - 40; x <= W + 40; x += 40, i++) gridLine(x, 0, x, H, i - Math.floor(T * 40 / LOOP / 40));
+  for (let y = 0, i = 0; y <= H; y += 40, i++) gridLine(0, y, W, y, i);
+  // teknik çizim: eksen çizgisi ve çember
+  g.save(); g.strokeStyle = "rgba(160,210,255,.28)"; g.lineWidth = 2; g.setLineDash([30,10,4,10]);
+  g.lineDashOffset = -T * 18;
+  const a = proj(-3.6,0,0), b = proj(4.2,0,0);
+  g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+  g.beginPath(); g.arc(540, cam.cy, 500, 0, TAU * ease(0, 1.8, t)); g.globalAlpha = .6 * (1 - ease(5.6, 6, t)); g.stroke();
+  g.restore();
+}
+function gridLine(x0, y0, x1, y1, i){
+  const major = ((i % 5) + 5) % 5 === 0;
+  g.strokeStyle = major ? "rgba(140,195,255,.20)" : "rgba(140,195,255,.08)";
+  g.lineWidth = major ? 2 : 1;
+  g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+}
+
+/* ---------- yazılar ---------- */
+const FONT = '"Segoe UI", "Helvetica Neue", Arial, sans-serif';
+function text(str, x, y, size, maxW, color = "#fff", align = "center", weight = 800){
+  g.font = `${weight} ${size}px ${FONT}`;
+  const w = g.measureText(str).width;
+  if (w > maxW) g.font = `${weight} ${size * maxW / w}px ${FONT}`;
+  g.textAlign = align; g.textBaseline = "middle"; g.fillStyle = color; g.fillText(str, x, y);
+}
+function title(t){
+  text("TURBOFAN", 540, 172, 150, 900);
+  text("NASIL ÇALIŞIR?", 540, 302, 78, 880, "#9fd4ff");
+  const k = ease(.1, 1.3, t) * (1 - ease(5.6, 6, t));
+  g.fillStyle = "#ff9a32"; g.fillRect(540 - 220 * k, 364, 440 * k, 8);
+}
+function label(name, anchor, lx, ly, align, k){
+  if (k <= 0) return;
+  g.save();
+  g.font = `800 48px ${FONT}`;
+  const w = g.measureText(name).width;
+  const sx = align === "left" ? lx : lx - w;            // yazının sol ucu
+  const near = ly < anchor[1] ? ly + 34 : ly - 34;      // yazıya bakan çizgi ucu
+  const ex = sx + w / 2;
+  const k1 = ease(0, .6, k), k2 = ease(.35, .8, k), k3 = ease(.5, 1, k);
+  g.strokeStyle = "#fff"; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(anchor[0], anchor[1]);
+  g.lineTo(lerp(anchor[0], ex, k1), lerp(anchor[1], near, k1)); g.stroke();
+  g.beginPath(); g.moveTo(ex - w/2 * k2, near); g.lineTo(ex + w/2 * k2, near); g.stroke();
+  g.fillStyle = "#fff"; g.beginPath(); g.arc(anchor[0], anchor[1], 8, 0, TAU); g.fill();
+  g.globalAlpha = .5 * k1; g.beginPath(); g.arc(anchor[0], anchor[1], 15 + 3 * Math.sin(k * 9), 0, TAU); g.stroke();
+  g.globalAlpha = k3;
+  g.shadowColor = "#04102a"; g.shadowBlur = 12;
+  text(name, sx, ly + (1 - k3) * 12, 48, w + 1, "#fff", "left");
+  g.restore();
+}
+function labels(t){
+  const out = 1 - ease(5.5, 5.85, t);
+  const k = s => ease(s, s + .7, t) * out;
+  label("FAN",         polar(-1.68, 1.16, rad(48)),  130, 500,  "left",  k(3.25));
+  label("YANMA ODASI", polar(.48, .70, rad(70)),     990, 535,  "right", k(3.5));
+  label("TÜRBİN",      polar(1.62, .72, rad(115)),   960, 1350, "right", k(3.75));
+}
+const STEPS = [["EMER", 2.0], ["SIKIŞTIRIR", 2.45], ["YAKAR", 2.85], ["İTER", 3.35]];
+function footer(t, T){
+  const out = 1 - ease(5.55, 5.95, t);
+  const bw = 215, gap = 20, x0 = 80, y = 1450;
+  STEPS.forEach(([name, at], i) => {
+    const inK = ease(.6 + i * .18, 1.4 + i * .18, t) * out, on = ease(at, at + .35, t) * out;
+    if (inK <= 0) return;
+    const x = x0 + i * (bw + gap), yy = y + (1 - inK) * 40 - on * 8 + Math.sin(T * 2.2 + i) * 2;
+    const hot = i === 2;
+    g.save(); g.globalAlpha = inK;
+    g.fillStyle = "rgba(8,28,64,.85)"; g.fillRect(x, yy, bw, 96);
+    g.globalAlpha = inK * on; g.fillStyle = hot ? "#d92d16" : "#e8741a"; g.fillRect(x, yy, bw, 96);
+    g.globalAlpha = inK; g.strokeStyle = "#cfe8ff"; g.lineWidth = 3; g.strokeRect(x, yy, bw, 96);
+    text(name, x + bw/2, yy + 50, 38, bw - 24);
+    g.restore();
+  });
+  const k = ease(3.7, 4.3, t) * out;
+  if (k <= 0) return;
+  g.save(); g.globalAlpha = k;
+  const dy = (1 - k) * 30 + Math.sin(T * 1.8) * 3;
+  text("İtkinin çoğunu fan üretir", 540, 1650 + dy, 66, 920);
+  text("Havanın büyük kısmı çekirdeğin dışından geçer", 540, 1742 + dy, 42, 920, "#9fd4ff", "center", 600);
+  g.restore();
+}
+
+/* ---------- döngü ---------- */
+// Makineyi ekrana sığdır: ortalama ölçek ve merkez
+(function fitCamera(){
+  let xa = 1e9, xb = -1e9, ya = 1e9, yb = -1e9;
+  cam.cx = 0; cam.cy = 0;
+  for (const [x, r] of [[-2.45,1.6],[-2.25,1.76],[-1.6,1.83],[-.5,1.79],[1.05,1.5],[2.45,.78],[3.0,.02]])
+    for (let i = 0; i < 48; i++){
+      const q = polar(x, r, i / 48 * TAU);
+      xa = Math.min(xa, q[0]); xb = Math.max(xb, q[0]); ya = Math.min(ya, q[1]); yb = Math.max(yb, q[1]);
+    }
+  const s = Math.min(950 / (xb - xa), 700 / (yb - ya));
+  cam.F *= s; cam.cx = 540 - s * (xa + xb) / 2; cam.cy = 940 - s * (ya + yb) / 2;
+})();
+const base = { F: cam.F, yaw: cam.yaw, pitch: cam.pitch };
+
+const fixed = new URLSearchParams(location.search).get("t");   // ?t=4.5 ile kare dondurulur
+let start = null;
+function frame(now){
+  if (start === null) start = now;
+  const T = fixed !== null ? +fixed : (now - start) / 1000, t = T % LOOP;
+  cam.yaw = base.yaw + .035 * Math.sin(T * TAU / LOOP);
+  cam.pitch = base.pitch + .015 * Math.sin(T * TAU / LOOP * 2);
+  cam.F = base.F * (.97 + .03 * ease(0, 2.2, t) - .012 * ease(4, 6, t) * (1 - ease(5.6, 6, t)) - .018 * ease(5.6, 6, t));
+  background(t, T);
+  draw3D(t, T);
+  g.drawImage(glc, 0, 0);
+  drawGlow(t, T);
+  drawFlows(t, T);
+  labels(t);
+  title(t);
+  footer(t, T);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

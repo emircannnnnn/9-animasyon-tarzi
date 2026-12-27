@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kara delik yıldıza ulaşıyor</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; }
+  p { color: #fff; font: 20px sans-serif; padding: 24px; }
+</style>
+</head>
+<body>
+<canvas id="sahne"></canvas>
+<script>
+"use strict";
+
+const GENISLIK = 1080, YUKSEKLIK = 1920, SURE = 6;
+
+const KOSE = `
+attribute vec2 a;
+void main() { gl_Position = vec4(a, 0.0, 1.0); }
+`;
+
+const PARCA = `
+precision highp float;
+
+uniform vec2 uCoz;          // tuval boyutu (piksel)
+uniform float uZaman;       // kesintisiz zaman (gaz akışı)
+uniform float uT;           // döngü içi zaman, 0..6
+uniform sampler2D uYazi;    // kırmızı: başlık, yeşil: alt yazı
+
+const vec2 MERKEZ = vec2(540.0, 880.0);
+const float YATIK = -0.13;  // kameranın yana yatışı
+
+float karma(vec3 p) {
+  p = fract(p * 0.3183099 + vec3(0.1, 0.17, 0.13));
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+
+float gurultu(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(karma(i), karma(i + vec3(1,0,0)), f.x),
+                 mix(karma(i + vec3(0,1,0)), karma(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(karma(i + vec3(0,0,1)), karma(i + vec3(1,0,1)), f.x),
+                 mix(karma(i + vec3(0,1,1)), karma(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+
+float fbm(vec3 p) {
+  float s = 0.0, g = 0.5;
+  for (int i = 0; i < 4; i++) {
+    s += g * gurultu(p);
+    p = p * 2.13 + 7.1;
+    g *= 0.5;
+  }
+  return s;
+}
+
+float yumusak(float a, float b, float x) {
+  float u = clamp((x - a) / (b - a), 0.0, 1.0);
+  return u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
+}
+
+vec2 dondur(vec2 p, float a) {
+  float c = cos(a), s = sin(a);
+  return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+// Arka plandaki küçük, soluk yıldızlar (ışın yönüne göre, böylece bükülür)
+vec3 gokyuzu(vec3 d) {
+  vec3 p = d * 75.0;
+  vec3 h = floor(p);
+  float k = karma(h);
+  if (k < 0.86) return vec3(0.0);
+  vec3 yer = h + 0.3 + 0.4 * vec3(karma(h + 1.3), karma(h + 2.7), karma(h + 4.1));
+  float u = length(cross(yer - p, d));
+  float parlak = (1.0 - smoothstep(0.0, 0.11, u)) *(0.18 + 0.5 * karma(h + 9.2));
+  parlak *= 0.8 + 0.2 * sin(uZaman * 2.0 + k * 90.0);
+  return parlak * mix(vec3(0.7, 0.8, 1.0), vec3(1.0, 0.88, 0.75), karma(h + 6.0));
+}
+
+// Gaz dokusu: açı boyunca uzayan iplikler
+float iplik(float r, float aci) {
+  return fbm(vec3(cos(aci) * 2.2, sin(aci) * 2.2, r * 2.4));
+}
+
+// Diskin bir noktasındaki ışıma: rgb = renk, a = örtücülük
+vec4 disk(vec3 p, vec3 isin) {
+  float r = length(p.xz);
+  if (r < 2.7 || r > 9.0) return vec4(0.0);
+  float aci = atan(p.z, p.x);
+  float omega = 7.0 / pow(r, 1.5);
+
+  // iki evreli akış: diferansiyel dönüş dokuyu sonsuza kadar germesin
+  float f1 = fract(uZaman / 4.0), f2 = fract(uZaman / 4.0 + 0.5);
+  float w = abs(1.0 - 2.0 * f1);
+  float n = mix(iplik(r, aci - omega * f1 * 4.0 - uZaman * 0.5),
+                iplik(r + 3.7, aci - omega * f2 * 4.0 - uZaman * 0.5), w);
+  float ince = gurultu(vec3(r * 11.0, cos(aci - uZaman * 0.9) * 3.0, sin(aci - uZaman * 0.9) * 3.0));
+  float yogun = pow(clamp(n * 1.55 - 0.2, 0.0, 1.0), 1.8) * (0.65 + 0.7 * ince);
+
+  float kenar = smoothstep(2.7, 3.3, r) * (1.0 - smoothstep(6.0, 9.0, r));
+  float isi = pow(3.0 / r, 1.7);
+
+  // şeritten gelen taze gaz halkayı besler
+  float besin = yumusak(3.1, 4.8, uT) * (1.0 - yumusak(5.6, 6.0, uT));
+  float sapma = (r - 5.2) / 1.1;
+  float yayil = exp(-sapma * sapma);
+  float topak = 0.55 + 0.45 * cos(aci - 2.6 - (uT - 3.1) * 1.7);
+
+  // Doppler parlaması: bize doğru dönen yan daha parlak
+  vec3 hiz = normalize(vec3(-p.z, 0.0, p.x)) * sqrt(0.5 / (r - 1.0));
+  float g = sqrt(1.0 - dot(hiz, hiz)) / (1.0 + dot(hiz, isin));
+  float huzme = pow(g, 2.6);
+
+  vec3 renk = mix(vec3(0.85, 0.22, 0.03), vec3(1.0, 0.56, 0.17), smoothstep(0.1, 0.45, isi));
+  renk = mix(renk, vec3(1.0, 0.93, 0.82), smoothstep(0.45, 1.0, isi * g));
+
+  float siddet = yogun * kenar * (0.45 + 3.0 * isi) * huzme;
+  siddet *= 1.0 + besin * yayil * topak * 1.6;
+  siddet += besin * yayil * topak * n * 0.35;
+
+  float ortu = clamp(kenar * (0.2 + 1.3 * yogun), 0.0, 0.93);
+  return vec4(renk * siddet * 1.5, ortu);
+}
+
+// Kara delik: ışık ışınını eğri uzayda adım adım izle
+vec3 karaDelik(vec2 ekran) {
+  float kur = yumusak(0.0, 2.0, uT);
+  float don = yumusak(5.5, 6.0, uT);
+  float uzak = 30.0 + 7.0 * (1.0 - kur) + 7.0 * don - 1.2 * yumusak(2.0, 6.0, uT) * (1.0 - don);
+  float egim = 0.17 + 0.012 * sin(uZaman * 0.7);
+
+  vec2 q = dondur(ekran - MERKEZ, -YATIK);
+  q.y = -q.y;
+
+  vec3 goz = uzak * vec3(0.0, sin(egim), cos(egim));
+  vec3 ileri = -normalize(goz);
+  vec3 sag = normalize(cross(ileri, vec3(0.0, 1.0, 0.0)));
+  vec3 ust = cross(sag, ileri);
+  vec3 v = normalize(ileri * 1800.0 + sag * q.x + ust * q.y);
+
+  vec3 h = cross(goz, v);
+  float b = length(h);
+
+  // uzaktan geçen ışınlar: zayıf bükülme yeter
+  if (b > 12.5) {
+    vec3 yakin = goz - v * dot(goz, v);
+    return gokyuzu(normalize(v - yakin / b * (2.0 / b)));
+  }
+
+  float h2 = b * b;
+  vec3 p = goz + v * max(0.0, -dot(goz, v) - 14.0);
+  vec3 renk = vec3(0.0);
+  float gecirgen = 1.0;
+  bool yutuldu = false;
+
+  for (int i = 0; i < 220; i++) {
+    float r2 = dot(p, p);
+    float r = sqrt(r2);
+    if (r < 1.02) { yutuldu = true; break; }
+    if (r > 16.0 && dot(p, v) > 0.0) break;
+    float adim = clamp(0.085 * (r - 0.6), 0.03, 1.0);
+    vec3 ivme = -1.5 * h2 * p / (r2 * r2 * r);
+    v += ivme * adim;
+    vec3 yeni = p + v * adim;
+    if (p.y * yeni.y < 0.0) {
+      vec3 kesim = mix(p, yeni, p.y / (p.y - yeni.y));
+      vec4 d = disk(kesim, normalize(v));
+      renk += gecirgen * d.rgb * d.a;
+      gecirgen *= 1.0 - d.a;
+      if (gecirgen < 0.03) break;
+    }
+    p = yeni;
+    if (i == 219) yutuldu = true;
+  }
+
+  // sahne açılırken aydınlanır, döngü sonunda aynı loşluğa döner
+  renk *= 0.15 + 0.85 * yumusak(0.0, 1.4, uT) * (1.0 - don);
+  if (!yutuldu) renk += gecirgen * gokyuzu(normalize(v));
+  return renk;
+}
+
+// Yıldızın ekrandaki yeri (piksel, y aşağı)
+vec2 yildizYeri(float t) {
+  vec2 a = vec2(1330.0, 1600.0), b = vec2(1000.0, 1470.0), c = vec2(790.0, 1285.0);
+  float u = yumusak(0.5, 3.6, t);
+  vec2 p = mix(mix(a, b, u), mix(b, c, u), u);
+  return p + vec2(-34.0, -14.0) * yumusak(3.2, 6.0, t);
+}
+
+vec3 bezier(vec3 sonuc, vec2 p, vec2 a, vec2 b, vec2 c, vec2 d) {
+  // sonuc: x = en küçük uzaklık, y = eğri parametresi
+  vec2 once = a;
+  for (int i = 1; i <= 40; i++) {
+    float u = float(i) / 40.0, s = 1.0 - u;
+    vec2 q = s*s*s*a + 3.0*s*s*u*b + 3.0*s*u*u*c + u*u*u*d;
+    vec2 pa = p - once, ba = q - once;
+    float k = clamp(dot(pa, ba) / max(dot(ba, ba), 0.001), 0.0, 1.0);
+    float m = length(pa - ba * k);
+    if (m < sonuc.x) sonuc = vec3(m, u - (1.0 - k) / 40.0, sign(ba.x * pa.y - ba.y * pa.x));
+    once = q;
+  }
+  return sonuc;
+}
+
+// Yıldızdan halkaya çekilen ince gaz şeridi
+vec3 serit(vec2 p) {
+  float bas = yumusak(2.05, 4.1, uT);
+  float gorun = yumusak(2.05, 2.5, uT) * (1.0 - yumusak(5.45, 5.95, uT));
+  if (gorun <= 0.0) return vec3(0.0);
+  vec2 y = yildizYeri(uT);
+  vec2 a = y + vec2(-52.0, -36.0);
+  vec2 b = y + vec2(-250.0, -110.0);
+  vec2 c = MERKEZ + dondur(vec2(-190.0, 250.0), YATIK);
+  vec2 d = MERKEZ + dondur(vec2(-305.0, 30.0), YATIK);
+
+  vec3 e = bezier(vec3(1e5, 0.0, 1.0), p, a, b, c, d);
+  float u = clamp(e.y, 0.0, 1.0);
+  if (u > bas + 0.04) return vec3(0.0);
+
+  float yan = e.x * e.z;
+  float n = fbm(vec3(u * 16.0 - uZaman * 4.0, yan * 0.07, uZaman * 0.3));
+  float en = mix(17.0, 4.5, smoothstep(0.0, 0.55, u)) * (0.6 + 0.8 * n);
+  float cekirdek = exp(-pow(e.x / en, 2.0));
+  float hale = exp(-e.x / (en * 3.2)) * 0.28;
+  float uc = 1.0 - smoothstep(bas - 0.12, bas + 0.04, u);
+  float kuyruk = 1.0 - 0.75 * smoothstep(0.82, 1.0, u);
+
+  vec3 renk = mix(vec3(1.0, 0.92, 0.78), vec3(1.0, 0.45, 0.1), smoothstep(0.05, 0.75, u));
+  return renk * (cekirdek * (0.55 + 1.5 * n * n) + hale) * uc * kuyruk * gorun * 1.25;
+}
+
+// Yaklaşan yıldız: rgb = renk, a = arkasını örtme
+vec4 yildiz(vec2 p) {
+  float gorun = yumusak(0.5, 1.0, uT) * (1.0 - yumusak(5.5, 6.0, uT));
+  if (gorun <= 0.0) return vec4(0.0);
+  vec2 y = yildizYeri(uT);
+  vec2 yon = normalize(MERKEZ + vec2(-60.0, 190.0) - y);
+  vec2 q = p - y;
+  vec2 l = vec2(dot(q, yon), dot(q, vec2(-yon.y, yon.x)));
+
+  float gergin = yumusak(1.8, 4.0, uT);
+  float yaricap = mix(76.0, 58.0, yumusak(2.4, 5.2, uT)) * (1.0 + 0.018 * sin(uZaman * 5.0));
+  // kara deliğe bakan yüz damla gibi uzar
+  float on = max(l.x / max(length(l), 0.001), 0.0);
+  float boy = 1.0 + gergin * (0.14 + 0.55 * pow(on, 6.0));
+  float u = length(vec2(l.x / boy, l.y * (1.0 + 0.1 * gergin))) / yaricap;
+
+  vec2 yuzey = q / yaricap;
+  float z = sqrt(max(1.0 - u * u, 0.0));
+  float n = fbm(vec3(yuzey * 5.0 / (0.45 + z), uZaman * 0.8));
+  vec3 disRenk = mix(vec3(1.0, 0.62, 0.24), vec3(1.0, 0.95, 0.82), z);
+  vec3 govde = disRenk * (0.55 + 0.55 * z + 1.1 * (n - 0.45)) * 1.5;
+  float ic = 1.0 - smoothstep(0.96, 1.03, u);
+
+  float aci = atan(q.y, q.x);
+  float alev = fbm(vec3(cos(aci) * 4.0, sin(aci) * 4.0, u * 2.0 - uZaman * 1.2));
+  float d = max(u - 1.0, 0.0);
+  vec3 tac = vec3(1.0, 0.68, 0.32) * (exp(-d * 6.0) * (0.35 + 1.1 * alev) + 0.22 * exp(-d * 1.4)) * (1.0 - ic);
+
+  return vec4((govde * ic + tac) * gorun, ic * gorun);
+}
+
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, uCoz.y - gl_FragCoord.y) * (1080.0 / uCoz.x);
+
+  vec3 renk = karaDelik(p);
+  renk += serit(p);
+  vec4 s = yildiz(p);
+  renk = renk * (1.0 - s.a) + s.rgb;
+
+  renk = 1.0 - exp(-renk * 1.15);
+  renk = pow(renk, vec3(1.08));
+
+  // yazılar
+  vec2 uv = p / vec2(1080.0, 1920.0);
+  vec4 yz = texture2D(uYazi, uv);
+  float baslik = yumusak(0.25, 1.4, uT) * (1.0 - yumusak(5.65, 6.0, uT));
+  float alt = 1.0 - yumusak(5.65, 6.0, uT);
+  renk = mix(renk, vec3(1.0), yz.r * baslik);
+  renk = mix(renk, vec3(0.93), yz.g * alt);
+
+  renk += (karma(vec3(gl_FragCoord.xy, fract(uZaman))) - 0.5) / 255.0;
+  gl_FragColor = vec4(renk, 1.0);
+}
+`;
+
+const tuval = document.getElementById("sahne");
+const gl = tuval.getContext("webgl", { antialias: false });
+
+function hata(mesaj) {
+  console.error(mesaj);
+  document.body.innerHTML = "<p>Bu animasyon için WebGL gerekiyor; tarayıcıda çalıştırılamadı.</p>";
+}
+
+function derle(tur, kaynak) {
+  const g = gl.createShader(tur);
+  gl.shaderSource(g, kaynak);
+  gl.compileShader(g);
+  if (!gl.getShaderParameter(g, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(g));
+  return g;
+}
+
+/* ---------- Yazılar ---------- */
+const BASLIK = ["KARA DELİK", "YILDIZA ULAŞIYOR"];
+const ALTYAZI = ["Yıldız fazla yaklaştı.", "Kütleçekimi gazını koparıyor."];
+const YAZI_TIPI = '"Segoe UI", "Helvetica Neue", Arial, sans-serif';
+
+const yaziTuvali = document.createElement("canvas");
+yaziTuvali.width = GENISLIK;
+yaziTuvali.height = YUKSEKLIK;
+const y2 = yaziTuvali.getContext("2d");
+
+// Verilen genişliğe sığan en büyük yazı boyu
+function sigdir(metin, kalinlik, enBuyuk, enGenis) {
+  y2.font = `${kalinlik} ${enBuyuk}px ${YAZI_TIPI}`;
+  return Math.min(enBuyuk, Math.floor(enBuyuk * enGenis / y2.measureText(metin).width));
+}
+
+function yaziCiz(harf) {
+  y2.globalCompositeOperation = "source-over";
+  y2.fillStyle = "#000";
+  y2.fillRect(0, 0, GENISLIK, YUKSEKLIK);
+  y2.textBaseline = "alphabetic";
+
+  // başlık (kırmızı kanal)
+  y2.fillStyle = "#f00";
+  y2.textAlign = "center";
+  const boy = Math.min(...BASLIK.map(s => sigdir(s, 800, 112, 900)));
+  y2.font = `800 ${boy}px ${YAZI_TIPI}`;
+  BASLIK.forEach((s, i) => y2.fillText(s, GENISLIK / 2, 230 + i * boy * 1.14));
+
+  // alt yazı (yeşil kanal), harf harf; satır yeri tam metne göre sabit
+  y2.fillStyle = "#0f0";
+  y2.textAlign = "left";
+  const kucuk = Math.min(...ALTYAZI.map(s => sigdir(s, 400, 52, 900)));
+  y2.font = `400 ${kucuk}px ${YAZI_TIPI}`;
+  let kalan = harf;
+  ALTYAZI.forEach((s, i) => {
+    const parca = s.slice(0, Math.max(0, kalan));
+    kalan -= s.length;
+    y2.fillText(parca, (GENISLIK - y2.measureText(s).width) / 2, 1670 + i * kucuk * 1.4);
+  });
+}
+
+/* ---------- WebGL ---------- */
+function baslat() {
+  const prog = gl.createProgram();
+  gl.attachShader(prog, derle(gl.VERTEX_SHADER, KOSE));
+  gl.attachShader(prog, derle(gl.FRAGMENT_SHADER, PARCA));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const a = gl.getAttribLocation(prog, "a");
+  gl.enableVertexAttribArray(a);
+  gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  const uCoz = gl.getUniformLocation(prog, "uCoz");
+  const uZaman = gl.getUniformLocation(prog, "uZaman");
+  const uT = gl.getUniformLocation(prog, "uT");
+
+  function boyutla() {
+    const olcek = Math.min(innerWidth / GENISLIK, innerHeight / YUKSEKLIK);
+    const w = GENISLIK * olcek, h = YUKSEKLIK * olcek;
+    tuval.style.width = w + "px";
+    tuval.style.height = h + "px";
+    tuval.width = Math.max(1, Math.round(Math.min(GENISLIK, w * devicePixelRatio)));
+    tuval.height = Math.max(1, Math.round(tuval.width * YUKSEKLIK / GENISLIK));
+    gl.viewport(0, 0, tuval.width, tuval.height);
+  }
+  addEventListener("resize", boyutla);
+  boyutla();
+
+  // adrese ?t=4.5 eklenirse o an gösterilir
+  const sabit = parseFloat(new URLSearchParams(location.search).get("t"));
+  let baslangic = null, oncekiHarf = -1;
+  const toplamHarf = ALTYAZI.join("").length;
+
+  function kare(simdi) {
+    if (baslangic === null) baslangic = simdi;
+    const zaman = Number.isFinite(sabit) ? sabit : (simdi - baslangic) / 1000;
+    const t = zaman % SURE;
+
+    // yazma hızı yumuşak başlayıp yumuşak biter
+    const u = Math.min(1, Math.max(0, (t - 2.3) / 2.1));
+    const harf = Math.floor(toplamHarf * (0.5 * u + 0.5 * u * u * (3 - 2 * u)) + 1e-6);
+    if (harf !== oncekiHarf) {
+      oncekiHarf = harf;
+      yaziCiz(harf);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, yaziTuvali);
+    }
+
+    gl.uniform2f(uCoz, tuval.width, tuval.height);
+    gl.uniform1f(uZaman, zaman);
+    gl.uniform1f(uT, t);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    requestAnimationFrame(kare);
+  }
+  requestAnimationFrame(kare);
+}
+
+if (!gl) {
+  hata("WebGL yok");
+} else {
+  try { baslat(); } catch (e) { hata(e.message); }
+}
+</script>
+</body>
+</html>

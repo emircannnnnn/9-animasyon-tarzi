@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Girişimci Olarak Hayatın</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1d1c14; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; width: min(100vw, 56.25vh); height: min(100vh, 177.7778vw); }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920" aria-label="Girişimci olarak hayatın: gün 1'den gün 100'e karalama animasyon"></canvas>
+<script>
+"use strict";
+const cv = document.getElementById("c");
+const g = cv.getContext("2d");
+const W = 1080, H = 1920, LOOP = 6;
+const INK = "#3a2416", PAPER = "#f4ecd8", WHITE = "#fbf8ef", RED = "#c0392b";
+const FONT = '"Segoe Print", "Comic Sans MS", "Chalkboard SE", cursive';
+
+/* ---------- yardımcılar ---------- */
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ramp = (t, a, b) => clamp((t - a) / (b - a));
+const smooth = k => k * k * (3 - 2 * k);
+const back = k => { const c = 1.8; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2); };
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+let boil = 0; // çizgi titremesi: saniyede 9 kez değişir
+
+/* Verilen noktaları titrek, kalın konturlu bir şekil olarak çizer */
+function shape(pts, fill, lw = 9, seed = 1, closed = true) {
+  const out = [];
+  const n = pts.length, segs = closed ? n : n - 1;
+  for (let i = 0; i < segs; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 34));
+    for (let j = 0; j < steps; j++) {
+      const k = j / steps, id = seed * 97 + i * 31 + j + boil * 13.7;
+      out.push([lerp(a[0], b[0], k) + (hash(id) - .5) * 4.5,
+                lerp(a[1], b[1], k) + (hash(id + .5) - .5) * 4.5]);
+    }
+  }
+  if (!closed) out.push(pts[n - 1]);
+  g.beginPath();
+  out.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+  if (closed) g.closePath();
+  if (fill) { g.fillStyle = fill; g.fill(); }
+  if (lw) { g.strokeStyle = INK; g.lineWidth = lw; g.lineJoin = g.lineCap = "round"; g.stroke(); }
+}
+function ellipse(x, y, rx, ry, fill, lw, seed) {
+  const n = Math.max(14, Math.round((rx + ry) / 9)), p = [];
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2;
+    p.push([x + Math.cos(a) * rx, y + Math.sin(a) * ry]);
+  }
+  shape(p, fill, lw, seed);
+}
+const rect = (x, y, w, h, fill, lw, seed) => shape([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], fill, lw, seed);
+const line = (pts, lw, seed) => shape(pts, null, lw, seed, false);
+
+function text(str, x, y, size, maxW, color = INK, outline = null) {
+  g.font = `bold ${size}px ${FONT}`;
+  const w = g.measureText(str).width;
+  if (w > maxW) g.font = `bold ${size * maxW / w}px ${FONT}`;
+  g.textAlign = "center"; g.textBaseline = "middle";
+  if (outline) { g.lineJoin = "round"; g.lineWidth = 22; g.strokeStyle = outline; g.strokeText(str, x, y); }
+  g.fillStyle = color; g.fillText(str, x, y);
+}
+function pop(x, y, s, fn) { // (x,y) merkezli büyüyerek giriş
+  if (s <= 0.001) return;
+  g.save(); g.translate(x, y); g.scale(s, s); g.translate(-x, -y); fn(); g.restore();
+}
+
+/* ---------- doku ---------- */
+function makeSurface(h, color, seed) {
+  const c = document.createElement("canvas"); c.width = W; c.height = h;
+  const x = c.getContext("2d");
+  x.fillStyle = color; x.fillRect(0, 0, W, h);
+  x.lineCap = "round";
+  for (let i = 0; i < 520; i++) { // fırça izleri
+    const px = hash(seed + i) * W, py = hash(seed + i * 2.3) * h;
+    const len = 60 + hash(i * 5.1) * 220;
+    x.strokeStyle = hash(i * 7.7) > .5 ? "rgba(255,245,215,.05)" : "rgba(40,30,10,.05)";
+    x.lineWidth = 8 + hash(i * 3.3) * 34;
+    x.beginPath(); x.moveTo(px, py);
+    x.quadraticCurveTo(px + len / 2, py + (hash(i) - .5) * 40, px + len, py + (hash(i + 9) - .5) * 30);
+    x.stroke();
+  }
+  return c;
+}
+const wall = makeSurface(1320, "#72764f", 3);
+const table = makeSurface(620, "#d8a67a", 41);
+const grain = document.createElement("canvas");
+grain.width = W; grain.height = H;
+(() => {
+  const x = grain.getContext("2d");
+  for (let i = 0; i < 26000; i++) {
+    x.fillStyle = hash(i * 1.7) > .5 ? "rgba(255,250,230,.16)" : "rgba(50,30,10,.13)";
+    const s = 1 + hash(i * 2.9) * 3;
+    x.fillRect(hash(i) * W, hash(i + .37) * H, s, s);
+  }
+})();
+
+/* ---------- zaman çizelgesi ---------- */
+const EV0 = 2, EV1 = 4; // büyük olay
+const progress = t => Math.pow(ramp(t, EV0, EV1), 3); // gittikçe hızlanır
+const dayAt = t => t >= EV1 ? 100 : 1 + Math.floor(99 * progress(t));
+
+/* ---------- takvim ve uçan yapraklar ---------- */
+const CAL = { x: 90, y: 480, w: 300, h: 310 };
+function calendar(t) {
+  const enter = back(ramp(t, .2, .9));
+  const day = dayAt(t), hit = t >= EV1;
+  const sway = Math.sin(t * Math.PI * 2 / 3) * .018 + Math.sin(t * 38) * .025 * progress(t) * (hit ? 0 : 1);
+  g.save();
+  g.translate(CAL.x + CAL.w / 2, CAL.y - 20 - (1 - enter) * 900);
+  g.rotate(sway);
+  g.translate(-(CAL.x + CAL.w / 2), -(CAL.y - 20));
+  const { x, y, w, h } = CAL;
+  line([[x + 60, y + 10], [x + w / 2, y - 45], [x + w - 60, y + 10]], 7, 5);
+  ellipse(x + w / 2, y - 45, 11, 11, INK, 4, 6);
+  rect(x + 12, y + 16, w, h, "rgba(40,30,10,.28)", 0, 7);
+  rect(x, y, w, h, PAPER, 9, 8);
+  rect(x, y, w, 82, hit ? RED : "#b9694a", 9, 9);
+  text("GÜN", x + w / 2, y + 42, 56, w - 60, WHITE);
+  const bump = 1 + (hit ? .45 * Math.exp(-(t - EV1) * 6) + .05 * Math.sin((t - EV1) * 9) : 0);
+  pop(x + w / 2, y + 196, bump, () =>
+    text(String(day), x + w / 2, y + 196, 160, w - 56, hit ? RED : INK));
+  for (const rx of [x + 50, x + w - 50]) line([[rx, y - 16], [rx, y + 20]], 10, rx);
+  g.restore();
+}
+const LEAVES = 42;
+function leaves(t) {
+  for (let i = 1; i <= LEAVES; i++) {
+    const born = EV0 + 2 * Math.cbrt(i / LEAVES);
+    const age = t - born;
+    if (age < 0 || age > 1) continue;
+    const vx = -160 + hash(i) * 1000, vy = -720 + hash(i + 4) * 500;
+    const x = CAL.x + CAL.w / 2 + vx * age;
+    const y = CAL.y + 180 + vy * age + 1100 * age * age;
+    g.save();
+    g.globalAlpha *= 1 - smooth(ramp(age, .65, 1));
+    g.translate(x, y);
+    g.rotate((hash(i + 8) - .5) * 14 * age);
+    g.scale(1, .35 + .65 * Math.abs(Math.cos(age * 9 + i)));
+    rect(-70, -80, 140, 160, PAPER, 7, i);
+    rect(-70, -80, 140, 36, "#b9694a", 7, i + 1);
+    text(String(Math.max(1, Math.floor(99 * i / LEAVES))), 0, 24, 62, 116);
+    g.restore();
+  }
+}
+
+/* ---------- kahraman ---------- */
+function hero(t) {
+  const enter = back(ramp(t, .35, 1.15));
+  const panic = back(ramp(t, EV1, EV1 + .35));
+  const scared = t >= EV1;
+  const worry = scared ? 1 : smooth(ramp(t, 2.3, EV1));
+  const breathe = Math.sin(t * Math.PI * 2 / 1.5) * 6;
+  const shake = scared ? Math.sin(t * 55) * 7 * (.5 + .5 * Math.exp(-(t - EV1) * 2)) : 0;
+  const cx = 540 + shake, cy = 1040 + breathe + (1 - enter) * 1200;
+  const hoodie = "#3f5566", hoodieDark = "#324453";
+
+  // gövde ve kapüşon
+  shape([[cx - 135, cy + 120], [cx - 245, cy + 215], [cx - 275, cy + 440], [cx + 275, cy + 440],
+         [cx + 245, cy + 215], [cx + 135, cy + 120]], hoodie, 11, 20);
+  ellipse(cx, cy - 6, 232, 226, hoodie, 11, 21);
+  ellipse(cx, cy + 4, 202, 200, hoodieDark, 7, 22);
+  // kafa
+  ellipse(cx, cy, 184, 180, WHITE, 10, 23);
+  line([[cx - 22, cy - 176], [cx - 8, cy - 214], [cx + 4, cy - 180], [cx + 30, cy - 208]], 8, 24);
+
+  // gözler
+  const blink = !scared && ((t > 1.45 && t < 1.57) || (t > 2.75 && t < 2.84));
+  const lookX = t > EV0 && !scared ? -16 * worry + Math.sin(t * 17) * 9 * worry : Math.sin(t * 2.1) * 5;
+  const lookY = t > EV0 && !scared ? -8 * worry : 5;
+  for (const s of [-1, 1]) {
+    const ex = cx + s * 72, ey = cy - 24;
+    if (blink) { line([[ex - 28, ey], [ex, ey + 8], [ex + 28, ey]], 9, 30 + s); continue; }
+    const r = scared ? lerp(34, 58, panic) : lerp(32, 40, worry);
+    ellipse(ex, ey, r, r * 1.06, "#fff", 8, 32 + s);
+    const jx = scared ? Math.sin(t * 43 + s) * 3 : lookX;
+    const jy = scared ? Math.cos(t * 37 + s) * 3 : lookY;
+    ellipse(ex + jx, ey + jy, scared ? 9 : 17, scared ? 9 : 17, INK, 2, 34 + s);
+    if (!scared && worry < .4) // uykulu göz kapağı
+      line([[ex - r, ey - 10], [ex + r, ey - 10]], 9, 36 + s);
+    // kaşlar
+    const by = ey - r - 26 - (scared ? 8 : 0);
+    line([[ex - s * 36, by - 22 * worry], [ex + s * 36, by + 8 * worry]], 10, 38 + s);
+    if (!scared) line([[ex - 26, ey + 52], [ex, ey + 59], [ex + 26, ey + 52]], 5, 40 + s); // göz altı
+  }
+
+  // ağız
+  if (scared) {
+    const mw = lerp(40, 100, panic), mh = lerp(14, 38, panic), my = cy + 90;
+    shape([[cx - mw, my - mh * .7], [cx - mw * .4, my - mh], [cx + mw * .4, my - mh], [cx + mw, my - mh * .7],
+           [cx + mw * .92, my + mh * .8], [cx, my + mh], [cx - mw * .92, my + mh * .8]], "#fff", 9, 42);
+    line([[cx - mw * .95, my], [cx - mw * .3, my + 5], [cx + mw * .3, my - 3], [cx + mw * .95, my + 2]], 6, 43);
+    for (let i = -2; i <= 2; i++) line([[cx + i * mw * .33, my - mh * .9], [cx + i * mw * .33, my + mh * .85]], 6, 44 + i);
+  } else {
+    const d = lerp(-14, 16, worry); // gülümsemeden endişeye
+    line([[cx - 44, cy + 80 + d], [cx - 18, cy + 80 - d * .2], [cx + 18, cy + 80 - d * .2], [cx + 44, cy + 80 + d]], 10, 47);
+  }
+
+  // ter damlaları
+  if (t > 3.4) {
+    const n = scared ? 6 : 1;
+    for (let i = 0; i < n; i++) {
+      const s = i % 2 ? -1 : 1;
+      const k = (t * 1.6 + i * .37) % 1;
+      const x = cx + s * (158 + 70 * k + (i % 3) * 14), y = cy - 140 + (i % 3) * 52 + 90 * k * k;
+      g.save(); g.globalAlpha *= Math.sin(k * Math.PI);
+      shape([[x, y - 36], [x + 17, y - 4], [x + 14, y + 14], [x, y + 21], [x - 14, y + 14], [x - 17, y - 4]], "#a9d8ea", 6, 50 + i);
+      g.restore();
+    }
+  }
+  return { cx, cy, panic: scared ? panic : 0 };
+}
+
+/* Kollar: klavyede yazar, panikte yanaklara yapışır (bilgisayarın üstünde çizilir) */
+function hands(t, h) {
+  for (const s of [-1, 1]) {
+    const tap = Math.max(0, Math.sin(t * (14 + 26 * progress(t)) + (s > 0 ? Math.PI : 0))) * 22;
+    const x = lerp(h.cx + s * 232, h.cx + s * 176, h.panic);
+    const y = lerp(h.cy + 385 - tap, h.cy + 78 + Math.sin(t * 40 + s) * 4, h.panic);
+    const sx = h.cx + s * 208, sy = h.cy + 235;
+    const ex = h.cx + s * lerp(268, 262, h.panic), ey = h.cy + lerp(330, 270, h.panic);
+    g.lineCap = g.lineJoin = "round";
+    for (const [col, lw] of [[INK, 76], ["#3f5566", 58]]) {
+      g.strokeStyle = col; g.lineWidth = lw;
+      g.beginPath(); g.moveTo(sx, sy); g.quadraticCurveTo(ex, ey, x, y); g.stroke();
+    }
+    ellipse(x, y, 42, 40, WHITE, 8, 60 + s);
+    for (const d of [-13, 11]) line([[x + d, y - 36], [x + d + 2, y - 12]], 6, 62 + d);
+  }
+}
+
+function laptop(t) {
+  const enter = back(ramp(t, .7, 1.35));
+  g.save(); g.translate(0, (1 - enter) * 800);
+  ellipse(540, 1512, 245, 24, "rgba(60,30,10,.25)", 0, 70);
+  shape([[352, 1255], [728, 1255], [748, 1478], [332, 1478]], "#aeb0a8", 11, 71);
+  shape([[318, 1478], [762, 1478], [736, 1514], [344, 1514]], "#8d8f87", 10, 72);
+  // kapaktaki roket çıkartması
+  const bob = Math.sin(t * 4) * 5;
+  g.save(); g.translate(540, 1366 + bob); g.rotate(.6);
+  shape([[0, -58], [24, -22], [24, 28], [-24, 28], [-24, -22]], WHITE, 7, 73);
+  shape([[-24, 4], [-46, 40], [-24, 28]], RED, 6, 74);
+  shape([[24, 4], [46, 40], [24, 28]], RED, 6, 75);
+  ellipse(0, -12, 11, 11, "#a9d8ea", 6, 76);
+  shape([[-13, 34], [0, 54 + 12 * hash(boil)], [13, 34]], "#e8a53a", 5, 77);
+  g.restore();
+  g.restore();
+}
+
+/* ---------- büyüyen yığın: pizza kutusu, kağıt, kahve ---------- */
+const ITEMS = [];
+(() => {
+  const kinds = ["kutu", "kagit", "kutu", "bardak", "kagit", "kutu", "bardak", "kagit", "kutu", "kagit",
+                 "bardak", "kutu", "kagit", "bardak", "kutu", "kagit", "bardak"];
+  const hs = { kutu: 72, kagit: 46, bardak: 92 };
+  let y = 0;
+  kinds.forEach((k, i) => { ITEMS.push({ k, h: hs[k], y, dx: (hash(i + 20) - .5) * 34 }); y += hs[k]; });
+})();
+const BASE = 1640, SX = 918;
+function item(it, i) {
+  const h = it.h;
+  if (it.k === "kutu") {
+    rect(-95, -h, 190, h, "#c99a5b", 8, 100 + i);
+    line([[-95, -h + 20], [95, -h + 20]], 5, 130 + i);
+    ellipse(0, -h / 2 + 10, 34, 17, RED, 5, 160 + i);
+  } else if (it.k === "kagit") {
+    for (let j = 0; j < 3; j++) {
+      const o = (hash(i * 5 + j) - .5) * 34;
+      rect(-90 + o, -(j + 1) * h / 3, 180, h / 3, j % 2 ? PAPER : WHITE, 5, 200 + i * 3 + j);
+    }
+  } else {
+    shape([[-50, -h + 14], [50, -h + 14], [37, 0], [-37, 0]], WHITE, 8, 300 + i);
+    rect(-58, -h, 116, 18, "#7a4a2b", 7, 330 + i);
+    shape([[-46, -h + 36], [46, -h + 36], [41, -h + 64], [-41, -h + 64]], "#b9694a", 5, 360 + i);
+  }
+}
+function pile(t) {
+  const enter = back(ramp(t, 1.0, 1.55));
+  const count = t < EV0 ? 1 : 1 + ITEMS.length * progress(t);
+  const settle = t >= EV1 ? Math.exp(-(t - EV1) * 2.5) : progress(t);
+  const sway = y => (Math.sin(t * 3.2) * 6 + Math.sin(t * 13) * 22 * settle) * Math.pow(y / 1150, 1.6);
+  ellipse(SX, BASE + 4, 125 * enter, 20 * enter, "rgba(60,30,10,.25)", 0, 90);
+  let topY = BASE;
+  ITEMS.forEach((it, i) => {
+    const k = i === 0 ? enter : clamp((count - i) / 1.2);
+    if (k <= 0) return;
+    g.save();
+    g.translate(SX + it.dx + sway(it.y), BASE - it.y - (1 - smooth(clamp(k))) * 190);
+    g.rotate(sway(it.y) * .002);
+    g.globalAlpha *= clamp(k * 3);
+    if (i === 0) g.scale(enter, enter);
+    item(it, i);
+    g.restore();
+    topY = BASE - it.y - it.h;
+  });
+  // en üstteki bardaktan buhar
+  const sx = SX + ITEMS[0].dx + sway(BASE - topY);
+  for (const s of [-22, 18]) {
+    const p = [];
+    for (let j = 0; j < 5; j++) p.push([sx + s + Math.sin(t * 5 + j * 1.6 + s) * 10, topY - 18 - j * 17]);
+    g.save(); g.globalAlpha *= .6 * enter; line(p, 6, 95 + s); g.restore();
+  }
+}
+
+/* ---------- masa süsleri ---------- */
+function deskStuff(t) {
+  pop(165, 1515, back(ramp(t, 1.1, 1.6)), () => {
+    g.save(); g.translate(165, 1515); g.rotate(-.09 + Math.sin(t * 2.4) * .02);
+    rect(-105, -90, 210, 180, "#ecd36a", 8, 400);
+    text("FİKİR", 0, -28, 54, 170);
+    text("#" + (t < EV0 ? 1 : 1 + Math.floor(46 * progress(t))), 0, 42, 58, 170);
+    g.restore();
+  });
+  pop(180, 1655, back(ramp(t, 1.25, 1.75)), () => {
+    const ring = t > EV0 ? Math.sin(t * 60) * .08 * (t < EV1 ? progress(t) : 1) : Math.sin(t * 3) * .015;
+    g.save(); g.translate(180, 1655); g.rotate(1.45 + ring);
+    rect(-34, -82, 68, 164, "#2f302b", 8, 410);
+    rect(-22, -62, 44, 118, t > EV0 ? "#d9694f" : "#8fb7b0", 4, 411);
+    g.restore();
+  });
+}
+
+/* ---------- yazılar ---------- */
+function title(t) {
+  [["GİRİŞİMCİ OLARAK", 188, 92, .05], ["HAYATIN", 322, 136, .3]].forEach(([s, y, size, at], i) => {
+    pop(540, y, back(ramp(t, at, at + .55)), () => {
+      g.save(); g.translate(540, y + Math.sin(t * Math.PI * 2 / 2 + i) * 5);
+      g.rotate((i ? .012 : -.012) + Math.sin(t * Math.PI * 2 / 3 + i) * .006);
+      text(s, 0, 0, size, 830, PAPER, INK);
+      g.restore();
+    });
+  });
+}
+function result(t) {
+  const k = back(ramp(t, EV1 + .25, EV1 + .7));
+  pop(540, 1782, k, () => {
+    g.save(); g.translate(540, 1782); g.rotate(-.015 + Math.sin(t * 6) * .008);
+    rect(-448, -82, 896, 164, PAPER, 10, 500);
+    text("MÜŞTERİ SAYISI: 0", 0, 2, 82, 820, RED);
+    g.restore();
+  });
+}
+
+/* ---------- ana döngü ---------- */
+function draw(t) {
+  boil = Math.floor(t * 9);
+  g.clearRect(0, 0, W, H);
+  g.save();
+  const hit = t >= EV1 ? Math.exp(-(t - EV1) * 7) : 0;
+  const zoom = 1 + .012 * smooth(ramp(t, 0, LOOP)) + .03 * hit;
+  g.translate(540 + Math.sin(t * 70) * 14 * hit, 960 + Math.cos(t * 83) * 14 * hit);
+  g.scale(zoom, zoom); g.translate(-540, -960);
+
+  g.drawImage(wall, -20, -20, W + 40, 1340);
+  g.drawImage(table, -20, 1320, W + 40, 620);
+  line([[-30, 1320], [W + 30, 1318]], 12, 2);
+
+  // döngü sonunda sahne boşalır ki baştan kurulsun
+  g.globalAlpha = 1 - smooth(ramp(t, LOOP - .22, LOOP));
+  calendar(t);
+  const h = hero(t);
+  laptop(t);
+  hands(t, h);
+  deskStuff(t);
+  pile(t);
+  leaves(t);
+  title(t);
+  result(t);
+  g.restore();
+
+  g.drawImage(grain, Math.sin(boil * 2.1) * 3, Math.cos(boil * 1.7) * 3);
+}
+
+// animasyon.html#t=4.5 ile tek bir an dondurulabilir
+const frozen = /t=([\d.]+)/.exec(location.hash);
+let start = null;
+function frame(now) {
+  if (start === null) start = now;
+  draw(frozen ? Number(frozen[1]) % LOOP : ((now - start) / 1000) % LOOP);
+  requestAnimationFrame(frame);
+}
+(document.fonts ? document.fonts.ready : Promise.resolve()).then(() => requestAnimationFrame(frame));
+</script>
+</body>
+</html>
